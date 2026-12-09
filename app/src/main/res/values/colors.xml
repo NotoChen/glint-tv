@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="sy_bg_canvas">#080A0F</color>
+    <color name="sy_bg_surface">#121620</color>
+    <color name="sy_bg_surface_elevated">#1A2030</color>
+    <color name="sy_glass_fill">#1FFFFFFF</color>
+    <color name="sy_glass_fill_hover">#33FFFFFF</color>
+    <color name="sy_glass_stroke">#2EFFFFFF</color>
+    <color name="sy_glass_dark">#B80B0E16</color>
+    <color name="sy_pill_focused_bg">#FFFFFF</color>
+    <color name="sy_pill_focused_text">#080A0F</color>
+    <color name="sy_pill_selected_bg">#33FFFFFF</color>
+    <color name="sy_text_primary">#F8FAFC</color>
+    <color name="sy_text_secondary">#94A3B8</color>
+    <color name="sy_text_muted">#64748B</color>
+    <color name="sy_accent_blue">#38BDF8</color>
+    <color name="sy_accent_green">#34D399</color>
+    <color name="sy_accent_amber">#FBBF24</color>
+    <color name="sy_accent_red">#F87171</color>
+    <color name="sy_badge_bg">#B30A0D14</color>
+    <color name="sy_progress_track">#44FFFFFF</color>
+    <color name="sy_progress_fill">#FFFFFF</color>
+</resources>

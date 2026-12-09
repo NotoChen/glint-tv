@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="32dp"
+    android:height="32dp"
+    android:viewportWidth="64"
+    android:viewportHeight="64">
+
+    <!-- Soft Liquid Glass Squircle Tile -->
+    <path android:pathData="M16,4 L48,4 C54.6,4 60,9.4 60,16 L60,48 C60,54.6 54.6,60 48,60 L16,60 C9.4,60 4,54.6 4,48 L4,16 C4,9.4 9.4,4 16,4 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="58"
+                android:endY="58"
+                android:startX="6"
+                android:startY="6"
+                android:type="linear">
+                <item android:color="#22304C" android:offset="0.0" />
+                <item android:color="#101726" android:offset="0.55" />
+                <item android:color="#080B12" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Specular Top Glass Rim -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M16,4.75 L48,4.75 C54.2,4.75 59.25,9.8 59.25,16 L59.25,48 C59.25,54.2 54.2,59.25 48,59.25 L16,59.25 C9.8,59.25 4.75,54.2 4.75,48 L4.75,16 C4.75,9.8 9.8,4.75 16,4.75 Z"
+        android:strokeWidth="1.5">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="56"
+                android:endY="56"
+                android:startX="8"
+                android:startY="6"
+                android:type="linear">
+                <item android:color="#88E2EEFF" android:offset="0.0" />
+                <item android:color="#2460A5FA" android:offset="0.5" />
+                <item android:color="#18FFFFFF" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Minimalist Sculptural Swift-Wing + Play Triangle Fusion (Upper Swept Wing) -->
+    <path android:pathData="M19,17.5 C27.5,20.5 38.5,24.8 48.2,30.6 C49.4,31.3 49.4,32.7 48.2,33.4 L27.6,45.6 C25.2,47.0 22.8,45.2 23.4,42.5 L26.0,33.4 L17.4,23.2 C15.6,21.0 16.6,16.7 19,17.5 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="48"
+                android:endY="44"
+                android:startX="17"
+                android:startY="18"
+                android:type="linear">
+                <item android:color="#FFFFFF" android:offset="0.0" />
+                <item android:color="#DCEBFF" android:offset="0.55" />
+                <item android:color="#7FB5FF" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Inner Refraction Cutout / Secondary Swift Tail Glint -->
+    <path
+        android:fillColor="#660B1220"
+        android:pathData="M26.2,31.2 L38.6,32.0 L27.0,38.8 Z" />
+
+    <!-- Subtle Prismatic Highlight Accent -->
+    <path
+        android:fillColor="#CCFFFFFF"
+        android:pathData="M21.0,19.6 C28.2,22.2 37.2,25.8 45.2,30.5 C36.2,28.0 27.6,24.6 20.5,21.4 Z" />
+</vector>

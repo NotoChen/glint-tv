@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Glint" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">@drawable/bg_splash_window</item>
+        <item name="android:colorBackground">@color/sy_bg_canvas</item>
+        <item name="android:textColorPrimary">@color/sy_text_primary</item>
+        <item name="android:textColorSecondary">@color/sy_text_secondary</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowContentOverlay">@null</item>
+        <item name="colorAccent">@color/sy_text_primary</item>
+    </style>
+
+    <!-- Borderless segmented tab inside Apple TV Floating Pill Dock -->
+    <style name="Glint.NavTab" parent="">
+        <item name="android:background">@drawable/bg_nav_tab_selector</item>
+        <item name="android:textColor">@color/selector_pill_text</item>
+        <item name="android:textSize">13.5sp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:gravity">center</item>
+        <item name="android:paddingStart">16dp</item>
+        <item name="android:paddingEnd">16dp</item>
+        <item name="android:paddingTop">7dp</item>
+        <item name="android:paddingBottom">7dp</item>
+        <item name="android:focusable">true</item>
+        <item name="android:clickable">true</item>
+        <item name="android:focusableInTouchMode">false</item>
+    </style>
+
+    <style name="Glint.PillButton" parent="">
+        <item name="android:background">@drawable/bg_pill_selector</item>
+        <item name="android:textColor">@color/selector_pill_text</item>
+        <item name="android:textSize">13.5sp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:gravity">center</item>
+        <item name="android:paddingStart">16dp</item>
+        <item name="android:paddingEnd">16dp</item>
+        <item name="android:paddingTop">8dp</item>
+        <item name="android:paddingBottom">8dp</item>
+        <item name="android:focusable">true</item>
+        <item name="android:clickable">true</item>
+        <item name="android:focusableInTouchMode">false</item>
+    </style>
+
+    <style name="Glint.PrimaryButton" parent="">
+        <item name="android:background">@drawable/bg_primary_btn_selector</item>
+        <item name="android:textColor">@color/sy_pill_focused_text</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:gravity">center</item>
+        <item name="android:paddingStart">22dp</item>
+        <item name="android:paddingEnd">22dp</item>
+        <item name="android:paddingTop">9dp</item>
+        <item name="android:paddingBottom">9dp</item>
+        <item name="android:focusable">true</item>
+        <item name="android:clickable">true</item>
+        <item name="android:focusableInTouchMode">false</item>
+    </style>
+</resources>

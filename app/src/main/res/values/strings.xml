@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">掠影</string>
+    <string name="brand_en">GLINT TV</string>
+    <string name="brand_tagline">浮光掠影 · 纯净直连私人影院</string>
+    <string name="btn_back">← 返回</string>
+    <string name="nav_home">首页</string>
+    <string name="nav_movie">电影</string>
+    <string name="nav_series">剧集</string>
+    <string name="nav_variety">综艺</string>
+    <string name="nav_anime">动漫</string>
+    <string name="nav_short">短剧</string>
+    <string name="nav_search">搜索</string>
+    <string name="nav_history">历史</string>
+    <string name="nav_settings">设置</string>
+    <string name="continue_watching">继续观看</string>
+    <string name="empty_repos_title">欢迎使用 掠影 · GlintTV</string>
+    <string name="empty_repos_desc">尚未配置影视仓库。点击下方「设置与多仓」添加仓库，或在手机/电脑浏览器打开控制台推送接口，系统将自动过滤网盘并聚合直连高清源。</string>
+</resources>

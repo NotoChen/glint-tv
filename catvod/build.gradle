@@ -1,0 +1,37 @@
+plugins {
+    id 'com.android.library'
+}
+
+android {
+    namespace 'com.github.catvod.kernel'
+    compileSdk 33
+
+    buildFeatures {
+        buildConfig false
+    }
+
+    defaultConfig {
+        minSdk 21
+        targetSdk 33
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+}
+
+dependencies {
+    api project(':quickjs')
+    api 'androidx.annotation:annotation:1.6.0'
+    api 'androidx.collection:collection:1.2.0'
+    api 'com.squareup.okhttp3:okhttp:4.12.0'
+    api 'com.squareup.okhttp3:okhttp-dnsoverhttps:4.12.0'
+    api 'com.squareup.okio:okio:3.6.0'
+    api 'com.google.code.gson:gson:2.10.1'
+    api 'org.jsoup:jsoup:1.15.4'
+    api 'commons-io:commons-io:2.11.0'
+    api 'org.apache.commons:commons-lang3:3.12.0'
+    api 'org.brotli:dec:0.1.2'
+    api 'com.googlecode.juniversalchardet:juniversalchardet:1.0.3'
+}

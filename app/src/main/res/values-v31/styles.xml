@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Glint" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">@drawable/bg_splash_window</item>
+        <item name="android:colorBackground">@color/sy_bg_canvas</item>
+        <item name="android:textColorPrimary">@color/sy_text_primary</item>
+        <item name="android:textColorSecondary">@color/sy_text_secondary</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowContentOverlay">@null</item>
+        <item name="colorAccent">@color/sy_text_primary</item>
+        <item name="android:windowSplashScreenBackground">#07090F</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">#07090F</item>
+    </style>
+</resources>

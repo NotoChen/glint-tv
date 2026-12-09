@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Deep Apple TV Midnight Aurora Canvas so frosted glass panels visibly refract light on Settings/History/Search -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="#07090F" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:centerX="0.22"
+                android:centerY="0.12"
+                android:gradientRadius="680dp"
+                android:startColor="#30243C66"
+                android:centerColor="#1816243D"
+                android:endColor="#0007090F"
+                android:type="radial" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:centerX="0.82"
+                android:centerY="0.85"
+                android:gradientRadius="560dp"
+                android:startColor="#26281D45"
+                android:endColor="#0007090F"
+                android:type="radial" />
+        </shape>
+    </item>
+</layer-list>

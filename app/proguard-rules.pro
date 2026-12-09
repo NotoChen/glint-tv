@@ -1,0 +1,9 @@
+-keep class com.github.catvod.** { *; }
+-keep class com.whl.quickjs.** { *; }
+-keep class org.jsoup.** { *; }
+-keep class com.google.gson.** { *; }
+-keep class okhttp3.** { *; }
+-keep class okio.** { *; }
+-dontwarn com.github.catvod.**
+-dontwarn okhttp3.**
+-dontwarn okio.**
