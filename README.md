@@ -5,13 +5,13 @@
 <br />
 <br />
 
-<img src="docs/glint_icon.png" alt="GlintTV Icon" width="76" />
+<img src="docs/glint_icon.png" alt="GlintTV Icon" width="78" />
 
 <h1>掠影 · GlintTV</h1>
 
 <p>
   <strong>浮光掠影 · 纯净直连私人影院</strong><br />
-  <sub>专为 Android TV 与客厅大屏打造的液态玻璃美学多仓直连点播播放器</sub>
+  <sub>为 Android TV 与客厅大屏精雕细琢的 Noir Gallery / VisionOS 液态玻璃多仓直连点播播放器</sub>
 </p>
 
 <p>
@@ -24,21 +24,23 @@
   <a href="#快速上手">
     <img src="https://img.shields.io/badge/ABI-arm32%20%7C%20arm64-141822?style=for-the-badge&logo=arm&logoColor=E5E7EB" alt="ABI arm32 | arm64" />
   </a>
-  <a href="#架构与开发">
-    <img src="https://img.shields.io/badge/Player-Media3-141822?style=for-the-badge&logo=googleplay&logoColor=DFBE7D" alt="AndroidX Media3" />
+  <a href="#发烧级播放与声画引擎">
+    <img src="https://img.shields.io/badge/Player-Media3%201.1.1-141822?style=for-the-badge&logo=googleplay&logoColor=DFBE7D" alt="AndroidX Media3" />
   </a>
-  <a href="#架构与开发">
-    <img src="https://img.shields.io/badge/Kotlin-Coroutines-141822?style=for-the-badge&logo=kotlin&logoColor=C084FC" alt="Kotlin" />
+  <a href="#技术架构与工程特性">
+    <img src="https://img.shields.io/badge/Kotlin-Coroutines%20%2B%20Room-141822?style=for-the-badge&logo=kotlin&logoColor=C084FC" alt="Kotlin" />
   </a>
 </p>
 
 <p>
-  <a href="#界面一览">界面一览</a> &nbsp;·&nbsp;
+  <a href="#实机界面一览">界面一览</a> &nbsp;·&nbsp;
   <a href="#快速上手">快速上手</a> &nbsp;·&nbsp;
-  <a href="#核心体验">核心体验</a> &nbsp;·&nbsp;
-  <a href="#遥控器指南">遥控指南</a> &nbsp;·&nbsp;
-  <a href="#局域网伴侣控制台">扫码控制台</a> &nbsp;·&nbsp;
-  <a href="#架构与开发">架构与开发</a> &nbsp;·&nbsp;
+  <a href="#大屏视觉与交互美学">视觉美学</a> &nbsp;·&nbsp;
+  <a href="#全链路净化与多仓寻源">多仓净化</a> &nbsp;·&nbsp;
+  <a href="#发烧级播放与声画引擎">播放内核</a> &nbsp;·&nbsp;
+  <a href="#生态互联与伴侣控制台">生态互联</a> &nbsp;·&nbsp;
+  <a href="#遥控器操作速查">遥控指南</a> &nbsp;·&nbsp;
+  <a href="#技术架构与工程特性">技术架构</a> &nbsp;·&nbsp;
   <a href="#免责声明">免责声明</a>
 </p>
 
@@ -46,53 +48,53 @@
 
 ---
 
-## 简介
+## 为什么是掠影
 
-**掠影 · GlintTV** 是一款专注于**纯净点播观影**的开源 Android TV 客户端。
+大多数电视点播壳应用要么停留在堆砌列表与按钮的旧式界面，要么充斥着**网盘扫码陷阱、枪版资源、电影解说、插播广告、坏源卡死与第三方爬虫乱弹浮层**。
 
-它针对客厅大屏和红外/蓝牙遥控器从零设计——采用纯黑 OLED 画布、悬浮液态玻璃导览岛与随海报联动的动态电影氛围光，并在底层整合了多仓直连聚合、网盘/枪版/解说/插播广告全链路过滤，以及基于 **AndroidX Media3** 的无缝影院播放内核，让大屏找片与观影回归纯粹。
+**掠影 · GlintTV** 是一款从零围绕**客厅 3 米视距与纯遥控器体验**打造的开源 Android TV 点播客户端。它把 **VisionOS / Apple TV+ 级的暗黑画廊视觉** 与 **60+ 个自研底层引擎模块**（无感预防性后台切源、M3U8 本地去广告、缓冲斜率监控、硬件人声增强与深夜 DRC、自动帧率 AFR、离线拼音联想、独立进程爬虫沙盒、WebDAV 云同步与扫码 Web 控制台）融为一体，让大屏找片、起播与追剧真正做到省心、纯净、高级。
 
 ---
 
-## 界面一览
+## 实机界面一览
 
 > 以下全部截自 **Android 11 物理智能电视（1920×1080）** 真实运行画面：
 
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/screenshots/home.jpg" alt="首页" />
+      <img src="docs/screenshots/home.jpg" alt="首页 · 悬浮导航岛与纯黑画廊" />
       <br />
-      <sub><strong>首页 · 悬浮导航岛与纯黑画廊</strong><br />极简继续观看条、全信息一体化海报与动态电影氛围光</sub>
+      <sub><strong>首页 · 悬浮液态玻璃导览岛与极简续播条</strong><br />纯黑 OLED 画布、动态电影氛围光晕、全信息一体化海报与右缘柔焦渐隐</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/screenshots/detail.jpg" alt="详情页" />
+      <img src="docs/screenshots/detail.jpg" alt="详情 · 全景实况预览与多仓选源" />
       <br />
-      <sub><strong>详情 · 全景实况预览与多仓选源</strong><br />右上无边框实时试播无缝融进画布，秒级衔接全屏播放</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/search.jpg" alt="搜索页" />
-      <br />
-      <sub><strong>搜索 · 悬浮控制岛与拼音联想</strong><br />左侧集成键盘、历史与扫码推片，支持首字母即时联想</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/screenshots/category.jpg" alt="分类页" />
-      <br />
-      <sub><strong>分类 · 多维真分页选片</strong><br />按地区 / 题材 / 年份 / 榜单精准筛选，遥控焦点即时预览</sub>
+      <sub><strong>详情 · 无边界全景实况试播与秒级选源</strong><br />右上实时试播无缝羽化融进画布，首屏直达多仓源、7 列选集与相关推荐</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/screenshots/player.jpg" alt="播放器" />
+      <img src="docs/screenshots/search.jpg" alt="搜索 · 悬浮控制岛与拼音联想" />
       <br />
-      <sub><strong>播放 · 悬浮控制坞与换源抽屉</strong><br />1080P/4K 硬解直出、实时结束时间预估、人声增强与夜间 DRC</sub>
+      <sub><strong>搜索 · 独立悬浮控制岛与 0ms 拼音首字母联想</strong><br />左侧一屏集成键盘/历史/扫码推片（零滚动零裁切），右侧 5×3 对称画廊</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/screenshots/settings.jpg" alt="设置中心" />
+      <img src="docs/screenshots/category.jpg" alt="分类 · 多维真分页选片" />
       <br />
-      <sub><strong>设置 · 双栏偏好与云同步</strong><br />全源并发测速、频道自由定制、WebDAV 云备份与一键 OTA</sub>
+      <sub><strong>分类 · 地区 / 题材 / 年份多维真分页选片</strong><br />热门最新、今年必看、高分经典、直连片库随心切换，焦点即时预览全貌</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/player.jpg" alt="播放器 · 1080P 全屏与 12dp 换源抽屉" />
+      <br />
+      <sub><strong>播放 · 零重解析全屏与 12dp 玻璃换源抽屉</strong><br />悬浮底栏、实时结束时间预估、人声增强/夜间 DRC、字幕时间轴与极客统计</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/settings.jpg" alt="设置 · 双栏液态玻璃偏好中心" />
+      <br />
+      <sub><strong>设置 · 全高悬浮导览岛与分区氛围光</strong><br />全源并发测速、播放/声画策略、频道定制、WebDAV 云同步与原生 OTA</sub>
     </td>
   </tr>
 </table>
@@ -102,122 +104,144 @@
 ## 快速上手
 
 ### 1. 下载安装
-前往 [**GitHub Releases**](https://github.com/NotoChen/glint-tv/releases/latest) 按设备架构下载对应的正式签名 APK，通过 U 盘或局域网传输安装到电视：
+前往 [**GitHub Releases**](https://github.com/NotoChen/glint-tv/releases/latest) 下载对应架构的正式签名 APK，通过 U 盘、ADB 或电视文件管理器安装：
 
-| 安装包后缀 | 架构 | 适用设备 |
+| 安装包后缀 | 目标架构 | 适用设备 |
 | :--- | :--- | :--- |
-| **`*-arm32.apk`** | `armeabi-v7a` | **绝大多数安卓智能电视首选**（创维、海信、TCL、小米、雷鸟等 32 位系统电视） |
-| **`*-arm64.apk`** | `arm64-v8a` | 纯 64 位 Android TV、旗舰电视盒子、Google TV 与 64 位模拟器 |
+| **`*-arm32.apk`** | `armeabi-v7a` | **绝大多数 32 位安卓智能电视首选**（创维、海信、TCL、小米、雷鸟等） |
+| **`*-arm64.apk`** | `arm64-v8a` | 纯 64 位 Android TV、新一代旗舰盒子、Google TV 与 64 位模拟器 |
 
-> 安装完成后，后续可在应用内 **设置 → 关于掠影与更新** 中一键检测并安装新版本。
+> 后续可直接在应用内 **设置 → 关于掠影与更新** 一键检查新版本、自动匹配架构并拉起安装器升级。
 
-### 2. 配置片源仓库
-1. 打开左侧悬浮栏底部的 **设置** → **影视仓库与测速**（或 **控制台与云同步**）。
-2. 使用手机扫描屏幕二维码，在局域网网页中粘贴你的 CatVod 单仓或多仓配置链接，电视端自动拉取并清洗出可用直连源。
-3. 点击 **一键全源测速**，系统将根据实测延迟与分辨率自动优选最快线路。
-
----
-
-## 核心体验
-
-### 克制的客厅大屏美学
-- **纯黑 OLED + 动态电影光晕**：以深邃纯黑作为底色，焦点掠过任意海报时实时采样主色调，在背景晕染低饱和珠宝色径向光晕，沉浸不刺眼。
-- **全信息一体化海报**：单张海报完整呈现 **年份 · 语言、豆瓣评分、片名、国家 · 类型与更新进度**，远距离浏览一目了然。
-- **独立悬浮液态玻璃岛**：首页、搜索、片单与设置中心统一采用悬浮磨砂导览岛与玻璃确认弹窗，并支持按需隐藏不常看的频道。
-
-### 纯粹直连，全链路净化
-- **原生排斥网盘引擎**：静态规则过滤结合运行时隐蔽网盘 Cookie 自学习拉黑，自动屏蔽需要扫码登录的网盘线路。
-- **枪版 / 预告 / 解说多重过滤**：自动识别并拦截 CAM/TC/TS 枪版、电影解说与未上映预告；存在高清直连源时自动隐藏低质源。
-- **M3U8 去插播广告代理**：内置本地 HTTP 切片代理，实时识别并剔除流媒体中的插播广告分片。
-- **异常试看自动切源**：结合影片真实片长自动判定截断试看流或坏源，无感切换至下一条高速直连源。
-
-### 精准寻片与影人探索
-- **多仓归并排序**：同名作品跨仓库自动聚合，综合实测画质（4K / 1080P / 720P）与响应延迟智能排序，自动净化源名中的杂乱符号与无效线路名。
-- **离线 + 在线拼音首字母联想**：遥控器输入拼音首字母（如 `QYN`、`LLDQ`）即时弹出中文片名候选，并按精准匹配分层呈现搜索结果。
-- **影人作品墙**：在详情页点击任意导演或主演胶囊，即可直达该影人的完整作品集，支持按代表作、高分或年份排序。
-- **多维真分页选片**：支持按地区、题材、年份与热门/口碑/高分/直连片库组合筛选。
-
-### 影院级播放内核（AndroidX Media3）
-- **试播零重解析无缝切全屏**：详情页实时起播验证，点击全屏直接接管已解析链路，秒进影院模式。
-- **客厅声画增强**：支持智能硬解、4K 直出通道（Tunneling）、自动帧率匹配（AFR）、硬件人声增强（`+4dB / +8dB`）与深夜动态压缩夜间模式（DRC）。
-- **按剧独立记忆与智能体验**：单键标记并自动跳过片头/片尾、独立倍速记忆、睡眠定时、实时显示「预计结束时间」，以及手动切源失败自动回滚保护。
-- **弹幕与外挂字幕**：自动聚合全网弹幕（支持字号/透明度/行数与换源），支持影院字幕样式调节及局域网推送 `.srt` / `.ass` / `.vtt` 外挂字幕。
+### 2. 三十秒扫码配仓
+1. 打开左侧悬浮栏底部的 **设置** → **控制台与云同步**（或 **影视仓库与测速**）。
+2. 手机与电视连接同一 Wi-Fi，扫码打开内置局域网 Web 控制台。
+3. 粘贴你的 CatVod 单仓/多仓链接并保存，或点击 **一键全源测速**，即可自动完成多仓清洗与高速源排序。
 
 ---
 
-## 遥控器指南
+## 核心功能全景
 
-全站围绕电视遥控器盲操优化，边缘导航具备确定性回流：
+### 大屏视觉与交互美学
+- **纯黑 OLED + 动态径向电影光晕（`AmbientColorExtractor`）**：采用深邃 `#050608` OLED 画布，焦点落到任意影片或设置分栏时，以极低内存开销采样主色调，平滑晕染 520ms 柔和珠宝色氛围光。
+- **全站统一悬浮液态玻璃体系**：首页窄轨岛、搜索命令岛、片单管理岛、双栏设置岛、播放器悬浮底栏与液态玻璃确认弹窗/快捷菜单贯穿全站。
+- **全信息一体化海报**：每张 `16dp` 超椭圆海报同框展示 **年份 · 语言、豆瓣评分、片名、国家 · 类型与更新/已看状态**，搭配双环聚焦边框与 `52dp` 右缘丝滑渐隐。
+- **客厅视距与遥控器工程**：支持标准 / 舒适大字 / 客厅超大字三档全局字号缩放；首页、分类与设置页最左列按左键确定性回流当前激活分栏；同时兼容红外遥控、蓝牙遥控、飞鼠与鼠标操作。
+- **零破损兜底**：冷启动暗色品牌过渡零白屏；海报缺失自动渲染暗色电影排版占位封面。
 
-| 场景 | 按键操作 | 效果 |
+### 全链路净化与多仓寻源
+- **全格式多仓兼容（`ConfigDecoder` / `MultiRepoManager`）**：透明支持单仓、多仓、中文域名（自动 Punycode）、图片伪装与 Base64/AES 加密配置，自动执行跨仓站点去重（`SiteDeduplicator`）。
+- **原生排斥网盘引擎（`PanFilter`）**：静态站点拦截 + 播放线路清洗 + 运行时隐蔽网盘 Cookie 自学习拉黑，彻底告别扫码盘链；支持在播放抽屉一键手动屏蔽坏源或随时清空黑名单。
+- **5 层低质内容拦截**：从源、分类、片单、剧集、未上映条目到搜索联想全链路过滤 **CAM / TC / TS 枪版、预告片与电影解说**；存在高清源时自动剥离枪版源；另提供 **家庭纯净模式** 一键过滤惊悚/限制级内容。
+- **文本洁癖净化**：自动剥离爬虫源名里的杂乱表情符号（`💥🔥⚡`）、英文方括号及「免费分享/防失联」类垃圾线路名。
+- **精准相关性搜索与 0ms 拼音联想（`SearchRelevanceEngine` / `PinyinSearchHelper`）**：输入拼音首字母（如 `QYN`、`LLDQ`）0ms 离线联想 + 在线中文补全；结果自动分层为「精准匹配 / 全部相关」压降标题党衍生短剧，寻源时自动剥离副标题并结合豆瓣别名二次兜底。
+- **豆瓣全库选片与影人作品墙（`DoubanHotService` / `PersonActivity`）**：分类页支持地区 / 题材 / 年份 / 排序真分页筛选；详情页点击任意导演或主演胶囊直达影人作品墙（支持代表作 / 高分 / 最新排序）；自动跨仓归并多季多语言版本，剧集支持正倒序切换与 20 集分段快速定位。
+
+### 发烧级播放与声画引擎
+基于官方 **AndroidX Media3 `1.1.1`** 深度构建，内置 **18 个专项播放增强模块**：
+
+| 维度 | 核心能力与自研模块 |
+| :--- | :--- |
+| **极速起播与预热** | 详情页全景试播 → 全屏零重解析无缝接力；内置媒体预热缓存（`WarmMediaCache` / `GlintMediaDataSource`）与下一集静默预解析 |
+| **无感防卡顿切源** | 缓冲斜率实时监测（`BufferSlopeMonitor`），卡顿前后台静默解析并经 `MediaAdmissionGuard` 准入验证与源偏移对齐（`SourceOffsetCache`），在当前播放进度无感切入高速备用源；手动切坏源自动安全回滚 |
+| **去广告与防假源** | 内置本地 **M3U8 实时去插播广告代理**（`M3u8AdFilterProxy`）；结合豆瓣真实片长与媒体头时长探测（`DurationReader`）自动跳过截断试看片与网盘提示短片 |
+| **画质与帧率控制** | 智能硬解/软解切换、**4K 硬件直出通道（Tunneling）**、**自动帧率匹配（AFR, `FrameRateMatcher`）**、多档画面比例；支持一键拉起 **外部播放器**（VLC / Kodi / Nova / MX Player / mpv 等，`ExternalPlayerHelper`） |
+| **客厅声学调校** | 硬件级 **人声增强（+4dB / +8dB）**、**深夜动态压缩夜间模式（DRC, `NightModeAudioController`）** 压制巨响突出对白、**音画延迟毫秒级校准（`AudioDelayProcessor`）** |
+| **字幕与弹幕体系** | **在线外挂字幕搜索**（`OnlineSubtitleSearcher`）、GBK/Big5/UTF-8 编码自动探测防乱码（`SubtitleEncodingHelper`）、**字幕时间轴微调（`SubtitleTimeShifter`）**、样式/字号/底部高度定制；全网弹幕自动匹配、多候选切换与自定义 `danmu_api` 弹幕库 |
+| **追剧与观影辅助** | 内嵌章节解析（`ChapterReader`）、在线/手动片头片尾自动跳过（`IntroSkipService`）、按剧独立记忆倍速（`PlaybackSpeedPolicy`）、睡眠定时、HUD 实时显示「**预计 HH:mm 结束**」、极客实时性能统计面板（分辨率/帧率/编码器/缓冲/网速/去广告片数）、观看至 95% 自动毕业归档及后台静默追剧更新提醒 |
+
+### 生态互联与伴侣控制台
+- **局域网 Web 伴侣控制台（`LocalWebServer`）**：无需安装手机 App，内置轻量 HTTP 服务（自动检测避让端口冲突，支持动态配对口令），手机扫码即可完成：
+  - 多仓配置添加 / 启停 / 删除 / 刷新与一键全源测速
+  - 手机打字推送电视搜索、直链（M3U8 / MP4）一键投屏播放
+  - 大屏虚拟遥控器（播控、进度跳转、选集、音量）与实时正在播放状态同步
+  - 上传本地 `.srt` / `.ass` / `.vtt` 外挂字幕即时挂载、配置自定义弹幕接口
+  - 完整配置的 JSON 一键备份导出与恢复
+- **WebDAV 跨电视云同步（`WebDavSyncManager`）**：支持坚果云 / Alist / 自建 NAS，多台电视一键上传/拉取同步观看历史、追剧收藏与仓库偏好。
+- **Android TV 原生系统深度融合**：
+  - **系统桌面「接下来观看（Watch Next）」通道（`WatchNextPublisher`）**：将正在追的影片同步至 Android TV / Google TV 桌面首页，开机一键续播。
+  - **系统媒体会话（`PlayerMediaSessionHelper`）**：完美响应电视遥控器与蓝牙音频设备的原生播控按键。
+- **内置原生 OTA 升级（`TvUpdateService`）**：直连 GitHub Releases 自动识别当前电视 `arm32` / `arm64` 架构，校验下载并拉起系统安装器。
+
+---
+
+## 遥控器操作速查
+
+| 场景 | 按键操作 | 触发效果 |
 | :--- | :--- | :--- |
-| **首页 / 分类 / 设置** | **最左列按 左键** | 精准回到当前激活的左侧导航分栏 |
-| **搜索页键盘 / 历史** | **最右列按 右键** | 一键切入右侧海报墙选片 |
-| **任意海报卡** | **长按 OK / 菜单键** | 呼出快捷菜单（立即播放 / 追剧收藏 / 标记已看 / 影人作品） |
-| **全屏播放中** | **短按 左 / 右键** | 快退 / 快进 15 秒 |
-| **全屏播放中** | **长按 左 / 右键** | 递进加速快进（`15s → 30s → 60s → 120s`），松手即落点 |
-| **全屏播放中** | **上 / 下键 / 菜单键** | 呼出悬浮控制坞与选集、换源、音轨字幕、播放设置抽屉 |
+| **首页 / 分类 / 设置** | **最左列按 左键** | 精准回到当前激活的左侧导航分栏（零焦点漂移） |
+| **搜索键盘 / 历史** | **最右列按 右键** | 一键切入右侧海报墙选片 |
+| **任意海报卡** | **长按 OK / 菜单键** | 呼出液态玻璃快捷菜单（立即播放 / 追剧收藏 / 标记已看 / 影人作品） |
+| **全屏播放中** | **短按 左 / 右键** | 精准快退 / 快进 15 秒 |
+| **全屏播放中** | **长按 左 / 右键** | 递进加速寻点（`15s → 30s → 60s → 120s`），松手即落点 |
+| **全屏播放中** | **上 / 下键 / 菜单键** | 呼出悬浮底栏控制坞与选集、换源、音轨字幕、播放设置抽屉 |
+| **详情页** | **点击导演 / 主演胶囊** | 一键进入该影人专属作品墙 |
 
 ---
 
-## 局域网伴侣控制台
+## 技术架构与工程特性
 
-无需安装手机 App，只要手机或电脑与电视处于同一 Wi-Fi，扫码即可打开内置 Web 控制台：
+### 稳定性与底层隔离设计
+- **独立进程爬虫插件沙盒（`SpiderPluginService` / `ProtectedInitJar`）**：第三方 Jar/QuickJS 爬虫运行在隔离插件进程内，崩溃隔离不拖垮主应用并自动上报异常仓库预警；配合 `SpiderToastSilencer` 静默拦截三方插件注入的加载弹窗与提示。
+- **现代网络与老电视兼容（`DohResolver` / `TlsCompat`）**：可选开启 DoH 加密 DNS 解析对抗域名劫持，内置 Android 5–11 老旧系统 TLS/SNI 兼容层。
+- **原子级配置存储（`AtomicFileStore`）**：关键配置与缓存采用临时文件原子替换落盘，防止客厅电视直接拔电源造成数据损坏。
+- **安全导航载荷存储（`NavigationPayloadStore`）**：大对象跨页传递走内存令牌存储，彻底杜绝 Android `TransactionTooLargeException` 崩溃。
 
-- **扫码配仓**：粘贴或批量管理多仓接口，告别电视端艰难输网址
-- **手机推片与投屏**：手机端输入片名推送电视检索，或直推 M3U8 / MP4 播放地址
-- **虚拟遥控器**：支持播放/暂停、拖拽进度、切集与音量调节
-- **外挂字幕上传**：直接上传本地 `.srt` / `.ass` / `.vtt` 字幕即时挂载
-- **配置与跨设备同步**：支持 JSON 导出导入，并可配置 **WebDAV**（坚果云 / Alist / NAS）实现多台电视间历史与收藏云同步
-
----
-
-## 架构与开发
+### 系统架构流向
 
 ```mermaid
 flowchart LR
-    UI["VisionOS TV UI<br/>悬浮玻璃岛 · 纯黑 OLED · 径向电影光晕"] --> Catalog["聚合与净化引擎<br/>去网盘 · 去枪版/解说 · 相关性排序"]
-    Catalog --> Douban["元信息与片库<br/>评分 · 片长 · 影人作品 · 多维筛选"]
-    Catalog --> Spider["爬虫运行时<br/>:catvod (Jar/Dex) · :quickjs (JS)"]
-    Spider --> Health["健康测速引擎<br/>实测画质 · 试看识别 · 自动回退"]
-    Health --> Proxy["本地伴侣服务<br/>M3U8 去广告代理 · 扫码控制台"]
-    Proxy --> Player["AndroidX Media3<br/>无缝全屏 · 弹幕/字幕 · 声画增强 · 按剧记忆"]
+    UI["VisionOS TV UI 层<br/>悬浮玻璃岛 · 纯黑 OLED · 径向光晕 · Watch Next"] --> Catalog["多仓聚合与净化引擎<br/>去网盘 · 去枪版/解说 · 0ms 拼音 · 相关性排序"]
+    Catalog --> Douban["豆瓣元数据与片库<br/>评分 · 片长 · 影人墙 · 多维真分页"]
+    Catalog --> Plugin["独立进程爬虫沙盒<br/>:catvod (Jar/Dex) · :quickjs (JS) · 弹窗守卫"]
+    Plugin --> Health["并发测速与健康引擎<br/>实测分辨率 · 延迟评分 · 冷却预算"]
+    Health --> Local["本地伴侣引擎 (NanoHTTPD)<br/>M3U8 去广告代理 · 扫码控制台 · WebDAV"]
+    Local --> Player["AndroidX Media3 1.1.1<br/>预热缓存 · 斜率无感切源 · AFR · 人声/DRC · 字幕/弹幕"]
 ```
 
-### 目录结构
+### 模块结构
+
+<details>
+<summary>点击展开完整仓库模块说明</summary>
 
 ```text
 glint-tv/
-├── app/                     # 主应用（Kotlin + Media3 + Room + Glide + NanoHTTPD）
-│   ├── core/catalog/        # 豆瓣片库、搜索相关性排序、离线/在线拼音联想、多仓聚合
-│   ├── core/config/         # 多仓配置解码、网盘静/动态过滤、源去重
-│   ├── core/player/         # M3U8 去广告代理、音频增强/DRC、帧率匹配、片头片尾跳过
-│   ├── core/danmaku/        # 全网弹幕匹配与候选源管理
-│   ├── core/health/         # 并发测速与健康评分
-│   ├── core/spider/         # CatVod / QuickJS 调度与三方弹窗静默守卫
-│   ├── core/storage/        # 原子存储与 WebDAV 云同步
-│   ├── core/update/         # GitHub Releases 自动架构匹配与 OTA 升级
-│   └── ui/                  # 首页、分类、详情、搜索、播放器、片单、设置、影人页
-├── catvod/                  # 解耦的 CatVod 爬虫运行时与网络桥接模块
-├── quickjs/                 # 轻量 QuickJS 引擎（arm32 & arm64）
-└── docs/                    # 品牌视觉资产与实机截图
+├── app/                                # 主应用（Kotlin 1.9 + Coroutines + Media3 + Room + Glide + NanoHTTPD）
+│   ├── core/catalog/                   # 豆瓣片库、搜索相关性评分、离线/在线拼音联想、多仓聚合服务
+│   ├── core/config/                    # 多仓解码、网盘静/动态净化引擎、跨仓站点去重
+│   ├── core/player/                    # M3U8 去广告、预热缓存、缓冲斜率无感切源、AFR、人声/DRC、音画延迟、字幕/章节/片头尾、外置播放器
+│   ├── core/danmaku/                   # 全网弹幕自动匹配与多候选源管理
+│   ├── core/health/                    # 全源并发测速与健康度评分
+│   ├── core/net/                       # DoH 加密 DNS 解析与老旧 Android TLS 兼容
+│   ├── core/server/                    # 局域网扫码 Web 伴侣控制台与本地代理服务
+│   ├── core/spider/                    # 独立进程爬虫插件服务、生命周期守护与三方弹窗静默
+│   ├── core/storage/                   # 原子文件存储与 WebDAV 跨电视云同步
+│   ├── core/tv/                        # Android TV Watch Next 桌面频道集成
+│   ├── core/update/                    # GitHub Releases 原生 ABI 匹配与 OTA 升级
+│   └── ui/                             # 首页、分类、详情、搜索、播放器、片单、设置、影人页与通用视觉组件
+├── catvod/                             # 解耦的 CatVod Jar/JS 爬虫运行时与网络桥接模块
+├── quickjs/                            # 轻量 QuickJS 引擎（armeabi-v7a & arm64-v8a）
+└── docs/                               # 品牌图标/横幅资产与创维实机预览截图
 ```
 
-### 本地编译
+</details>
+
+### 本地编译与签名
+
 环境要求：**JDK 17** 与 **Android SDK (`compileSdk 33`)**。
 
 ```bash
-# 运行核心单元测试
+# 1. 运行核心引擎单元测试
 ./gradlew :app:testJava64DebugUnitTest
 
-# 构建 32 位与 64 位 Release APK
+# 2. 编译 32 位与 64 位 Release APK
 ./gradlew :app:assembleJava32Release :app:assembleJava64Release
 ```
 
-产物输出在 `app/build/outputs/apk/java32/release/` 与 `app/build/outputs/apk/java64/release/`。
+构建产物输出在 `app/build/outputs/apk/java32/release/` 与 `app/build/outputs/apk/java64/release/`。
 
-#### Release 签名配置（本地隔离，不入库）
-如需正式签名，请在本地创建 `~/env/keys/glinttv.properties`（或通过环境变量 `GLINT_KEYSTORE_PATH`、`GLINT_KEYSTORE_PASS`、`GLINT_KEY_ALIAS`、`GLINT_KEY_PASS` 传入）：
+#### Release 正式签名配置（本地隔离，不入库）
+请在本地创建 `~/env/keys/glinttv.properties`（或通过环境变量 `GLINT_KEYSTORE_PATH`、`GLINT_KEYSTORE_PASS`、`GLINT_KEY_ALIAS`、`GLINT_KEY_PASS` 传入）：
 
 ```properties
 storeFile=/path/to/glinttv.jks
