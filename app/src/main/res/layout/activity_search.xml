@@ -1,268 +1,395 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/bg_screen_aurora"
-    android:orientation="vertical"
-    android:paddingStart="34dp"
-    android:paddingTop="18dp"
-    android:paddingEnd="34dp"
-    android:paddingBottom="20dp">
+    android:background="#050608"
+    android:clipChildren="false"
+    android:clipToPadding="false">
 
-    <!-- Top Bar with Explicit Mouse Back + Search Box -->
+    <!-- Reactive HDR Radial Cinema Orb (smoothly shifts with focused poster artwork) -->
+    <View
+        android:id="@+id/searchAmbientOrb"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
+    <!-- VisionOS 2-Pane Split: Left Floating Command Island + Right Pure OLED Gallery Stage -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
+        android:layout_height="match_parent"
+        android:clipChildren="false"
+        android:clipToPadding="false"
+        android:orientation="horizontal"
+        android:paddingStart="20dp"
+        android:paddingTop="16dp"
+        android:paddingEnd="24dp"
+        android:paddingBottom="16dp">
 
-        <TextView
-            android:id="@+id/btnBack"
-            style="@style/Glint.PillButton"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginEnd="14dp"
-            android:text="@string/btn_back" />
-
-        <EditText
-            android:id="@+id/etQuery"
-            android:layout_width="0dp"
-            android:layout_height="44dp"
-            android:layout_weight="1"
-            android:background="@drawable/bg_input_glass"
-            android:hint="支持直接输中文、拼音首字母(如 QYN/LLDQ)自动联想中文片名，或手机扫码推片"
-            android:imeOptions="actionSearch"
-            android:inputType="text"
-            android:paddingStart="16dp"
-            android:paddingEnd="16dp"
-            android:singleLine="true"
-            android:textColor="@color/sy_text_primary"
-            android:textColorHint="@color/sy_text_secondary"
-            android:textSize="14sp" />
-
-        <TextView
-            android:id="@+id/btnSearchSubmit"
-            style="@style/Glint.PrimaryButton"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="10dp"
-            android:text="搜索" />
-
-        <TextView
-            android:id="@+id/btnClearQuery"
-            style="@style/Glint.PillButton"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
-            android:text="清空" />
-    </LinearLayout>
-
-    <!-- Smart Chinese Pinyin / Initials Suggestion Bar -->
-    <LinearLayout
-        android:id="@+id/suggestBar"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="10dp"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
-
-        <TextView
-            android:id="@+id/tvSuggestLabel"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginEnd="10dp"
-            android:text="热搜直达："
-            android:textColor="@color/sy_accent_blue"
-            android:textSize="12.5sp"
-            android:textStyle="bold" />
-
-        <HorizontalScrollView
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:scrollbars="none">
-
-            <LinearLayout
-                android:id="@+id/llSuggestChips"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal" />
-        </HorizontalScrollView>
-    </LinearLayout>
-
-    <!-- Main 2-Pane Split: Left Keypad/History/QR, Right Live Aggregated Results -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_marginTop="12dp"
-        android:layout_weight="1"
-        android:orientation="horizontal">
-
-        <!-- Left Control Panel -->
-        <ScrollView
-            android:layout_width="290dp"
-            android:layout_height="match_parent"
-            android:layout_marginEnd="20dp"
-            android:scrollbars="none">
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical">
-
-                <!-- Quick On-Screen A-Z Keypad (Mouse + D-Pad Friendly) -->
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:background="@drawable/bg_glass_panel"
-                    android:orientation="vertical"
-                    android:padding="12dp">
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginBottom="8dp"
-                        android:text="快捷键盘（遥控器 / 鼠标点击）"
-                        android:textColor="@color/sy_text_secondary"
-                        android:textSize="12sp" />
-
-                    <androidx.recyclerview.widget.RecyclerView
-                        android:id="@+id/rvKeypad"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:nestedScrollingEnabled="false" />
-                </LinearLayout>
-
-                <!-- Search History -->
-                <LinearLayout
-                    android:id="@+id/historyBox"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
-                    android:background="@drawable/bg_glass_panel"
-                    android:orientation="vertical"
-                    android:padding="12dp">
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal">
-
-                        <TextView
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:text="最近搜索"
-                            android:textColor="@color/sy_text_primary"
-                            android:textSize="13sp"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:id="@+id/btnClearHistory"
-                            style="@style/Glint.PillButton"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:paddingStart="10dp"
-                            android:paddingTop="4dp"
-                            android:paddingEnd="10dp"
-                            android:paddingBottom="4dp"
-                            android:text="清空"
-                            android:textSize="11sp" />
-                    </LinearLayout>
-
-                    <LinearLayout
-                        android:id="@+id/llHistoryChips"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
-                        android:orientation="vertical" />
-                </LinearLayout>
-
-                <!-- Mobile Push Search QR -->
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
-                    android:background="@drawable/bg_glass_panel"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:padding="12dp">
-
-                    <ImageView
-                        android:id="@+id/ivSearchQr"
-                        android:layout_width="76dp"
-                        android:layout_height="76dp"
-                        android:background="#FFFFFF"
-                        android:contentDescription="@null"
-                        android:padding="4dp" />
-
-                    <LinearLayout
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="12dp"
-                        android:layout_weight="1"
-                        android:orientation="vertical">
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="手机扫码推片"
-                            android:textColor="@color/sy_text_primary"
-                            android:textSize="13sp"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:id="@+id/tvSearchPushUrl"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="4dp"
-                            android:textColor="@color/sy_accent_blue"
-                            android:textSize="11sp" />
-                    </LinearLayout>
-                </LinearLayout>
-            </LinearLayout>
-        </ScrollView>
-
-        <!-- Right Aggregated Results Grid -->
+        <!-- Left Detached Floating VisionOS Liquid Glass Command Island -->
         <LinearLayout
-            android:layout_width="0dp"
+            android:layout_width="318dp"
             android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:orientation="vertical">
+            android:background="@drawable/bg_floating_rail_island"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:orientation="vertical"
+            android:paddingStart="16dp"
+            android:paddingTop="14dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="14dp">
 
+            <!-- Island Header: Back + Editorial Title + Clear -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginBottom="8dp"
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
                 <TextView
-                    android:id="@+id/tvResultStatus"
+                    android:id="@+id/btnBack"
+                    style="@style/Glint.PillButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:paddingStart="11dp"
+                    android:paddingTop="5dp"
+                    android:paddingEnd="11dp"
+                    android:paddingBottom="5dp"
+                    android:text="@string/btn_back"
+                    android:textSize="11.5sp" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="10dp"
+                    android:text="搜索"
+                    android:textColor="@color/sy_text_primary"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:letterSpacing="0.22"
+                    android:text="SEARCH"
+                    android:textColor="#555C6E"
+                    android:textSize="8.5sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/btnClearQuery"
+                    style="@style/Glint.PillButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:paddingStart="10dp"
+                    android:paddingTop="5dp"
+                    android:paddingEnd="10dp"
+                    android:paddingBottom="5dp"
+                    android:text="清空"
+                    android:textSize="11sp" />
+            </LinearLayout>
+
+            <!-- Integrated Frosted Search Box -->
+            <EditText
+                android:id="@+id/etQuery"
+                android:layout_width="match_parent"
+                android:layout_height="40dp"
+                android:layout_marginTop="10dp"
+                android:background="@drawable/bg_input_glass"
+                android:drawableStart="@drawable/ic_search_glass"
+                android:drawablePadding="9dp"
+                android:hint="片名或拼音首字母 (如 QYN)"
+                android:imeOptions="actionSearch|flagNoExtractUi"
+                android:inputType="text"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:singleLine="true"
+                android:textColor="@color/sy_text_primary"
+                android:textColorHint="#6E768A"
+                android:textSize="13sp" />
+
+            <!-- Tactile 6-Column Squircle Keypad -->
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/rvKeypad"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:clipChildren="false"
+                android:clipToPadding="false"
+                android:nestedScrollingEnabled="false"
+                android:nextFocusRight="@+id/rvSearchResults"
+                android:overScrollMode="never" />
+
+            <!-- Hairline Divider -->
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_marginTop="11dp"
+                android:layout_marginBottom="10dp"
+                android:background="#14FFFFFF" />
+
+            <!-- Compact 2-Column Recent Searches -->
+            <LinearLayout
+                android:id="@+id/historyBox"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="最近搜索"
+                        android:textColor="#E5E7EB"
+                        android:textSize="12.5sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:layout_weight="1"
+                        android:letterSpacing="0.20"
+                        android:text="RECENT"
+                        android:textColor="#555C6E"
+                        android:textSize="8.5sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/btnClearHistory"
+                        style="@style/Glint.PillButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:paddingStart="9dp"
+                        android:paddingTop="3dp"
+                        android:paddingEnd="9dp"
+                        android:paddingBottom="3dp"
+                        android:text="清空"
+                        android:textSize="10.5sp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/llHistoryChips"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="7dp"
+                    android:nextFocusRight="@+id/rvSearchResults"
+                    android:orientation="vertical" />
+            </LinearLayout>
+
+            <!-- Flexible Breathing Spacer -->
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1" />
+
+            <!-- Hairline Divider -->
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_marginTop="8dp"
+                android:layout_marginBottom="10dp"
+                android:background="#14FFFFFF" />
+
+            <!-- Compact Inline Mobile Push QR Footer (Zero Clipping) -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <ImageView
+                    android:id="@+id/ivSearchQr"
+                    android:layout_width="58dp"
+                    android:layout_height="58dp"
+                    android:background="#FFFFFF"
+                    android:contentDescription="@null"
+                    android:padding="3dp" />
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="12dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="手机扫码推片"
+                        android:textColor="#F5F5F7"
+                        android:textSize="12.5sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:text="扫码极速输入片名或直推播放"
+                        android:textColor="#7D8599"
+                        android:textSize="10sp" />
+
+                    <TextView
+                        android:id="@+id/tvSearchPushUrl"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp"
+                        android:ellipsize="end"
+                        android:singleLine="true"
+                        android:textColor="@color/sy_accent_amber"
+                        android:textSize="10.5sp" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Right Open Pure OLED Noir Gallery Stage -->
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_marginStart="22dp"
+            android:layout_weight="1"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:orientation="vertical">
+
+            <!-- Clean Editorial Gallery Header -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="10dp"
+                android:paddingTop="2dp"
+                android:paddingEnd="8dp"
+                android:paddingBottom="4dp">
+
+                <LinearLayout
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:ellipsize="end"
-                    android:maxLines="1"
-                    android:text="输入关键词开始全网多仓搜索（同名/多季/多语自动归并）"
-                    android:textColor="@color/sy_text_secondary"
-                    android:textSize="13.5sp" />
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/tvResultEyebrow"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:letterSpacing="0.24"
+                        android:text="TRENDING NOW"
+                        android:textColor="#626A7E"
+                        android:textSize="9sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvResultStatus"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:ellipsize="end"
+                        android:fontFamily="sans-serif-medium"
+                        android:maxLines="1"
+                        android:text="大家都在搜 · 今日热播"
+                        android:textColor="#F5F5F7"
+                        android:textSize="18.5sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
 
                 <ProgressBar
                     android:id="@+id/searchProgress"
                     android:layout_width="20dp"
                     android:layout_height="20dp"
+                    android:layout_marginEnd="12dp"
                     android:visibility="gone" />
+
+                <TextView
+                    android:id="@+id/btnSearchSubmit"
+                    style="@style/Glint.PrimaryButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:paddingStart="16dp"
+                    android:paddingTop="7dp"
+                    android:paddingEnd="16dp"
+                    android:paddingBottom="7dp"
+                    android:text="立即搜索"
+                    android:textSize="12.5sp" />
             </LinearLayout>
 
-            <!-- Precision Mode & Category Filter Strip (精准匹配 / 全部相关 / 剧集 / 电影 / 短剧) -->
+            <!-- Instant Pinyin / Hot Trends Whisper-Glass Strip -->
+            <LinearLayout
+                android:id="@+id/suggestBar"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:clipChildren="false"
+                android:clipToPadding="false"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="10dp"
+                android:paddingEnd="6dp">
+
+                <TextView
+                    android:id="@+id/tvSuggestLabel"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="10dp"
+                    android:text="热搜直达"
+                    android:textColor="@color/sy_accent_amber"
+                    android:textSize="11.5sp"
+                    android:textStyle="bold" />
+
+                <FrameLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:clipChildren="false"
+                    android:clipToPadding="false">
+
+                    <HorizontalScrollView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:clipChildren="false"
+                        android:clipToPadding="false"
+                        android:paddingTop="3dp"
+                        android:paddingBottom="3dp"
+                        android:scrollbars="none">
+
+                        <LinearLayout
+                            android:id="@+id/llSuggestChips"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal"
+                            android:paddingEnd="56dp" />
+                    </HorizontalScrollView>
+
+                    <View
+                        android:layout_width="52dp"
+                        android:layout_height="match_parent"
+                        android:layout_gravity="end"
+                        android:background="@drawable/bg_right_edge_fade"
+                        android:clickable="false"
+                        android:focusable="false" />
+                </FrameLayout>
+            </LinearLayout>
+
+            <!-- Dynamic Precision & Category Filter Strip -->
             <HorizontalScrollView
                 android:id="@+id/svSearchFilterBar"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginBottom="10dp"
+                android:layout_marginTop="6dp"
+                android:clipChildren="false"
+                android:clipToPadding="false"
+                android:fadingEdgeLength="28dp"
+                android:paddingStart="10dp"
+                android:paddingTop="2dp"
+                android:paddingEnd="6dp"
+                android:paddingBottom="2dp"
+                android:requiresFadingEdge="horizontal"
                 android:scrollbars="none"
                 android:visibility="gone">
 
@@ -274,14 +401,19 @@
                     android:orientation="horizontal" />
             </HorizontalScrollView>
 
+            <!-- Spacious 5-Column 16dp-Squircle Cinema Poster Gallery -->
             <androidx.recyclerview.widget.RecyclerView
                 android:id="@+id/rvSearchResults"
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
+                android:layout_marginTop="4dp"
                 android:layout_weight="1"
                 android:clipChildren="false"
-                android:clipToPadding="false" />
+                android:clipToPadding="false"
+                android:paddingStart="4dp"
+                android:paddingTop="8dp"
+                android:paddingEnd="4dp"
+                android:paddingBottom="16dp" />
         </LinearLayout>
     </LinearLayout>
-
-</LinearLayout>
+</FrameLayout>

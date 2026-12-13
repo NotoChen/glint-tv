@@ -12,8 +12,8 @@ android {
         applicationId 'com.glint.tv'
         minSdk 21
         targetSdk 33
-        versionCode 210
-        versionName '2.1.0'
+        versionCode 220
+        versionName '2.2.0'
         multiDexEnabled true
         vectorDrawables.useSupportLibrary = true
     }

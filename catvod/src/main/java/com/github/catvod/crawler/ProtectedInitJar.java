@@ -45,27 +45,36 @@ class ProtectedInitJar {
     }
 
     boolean init(Class<?> clz) {
+        return init(clz, CatVodHost.app());
+    }
+
+    boolean init(Class<?> clz, Context hostContext) {
+        Context ctx = hostContext != null ? hostContext : CatVodHost.app();
         Object init = null;
         try {
             Method get = clz.getMethod("get");
             init = get.invoke(null);
         } catch (Throwable ignored) {
         }
-        bindContext(clz, init);
-        if (!bindDexLoader(clz, init)) return false;
+        bindContext(clz, init, ctx);
+        if (!bindDexLoader(clz, init, ctx)) return false;
+        // Replace Init/InitOrigin/Init2 main-thread Handlers BEFORE calling saveConfig/startGoProxy so third-party
+        // spider jars cannot pop intrusive Toast banners over GlintTV's cinema UI!
+        JarLoader.installSilentToastHandlersAcrossLoaders(clz.getClassLoader(), clz);
         // 部分 JAR 的首页依赖 saveConfig() 初始化的本地配置。
         invokeNoArg(clz, "saveConfig");
         invokeNoArg(clz, "replaceCloudDiskNames");
-        invokeStartGoProxy(clz);
+        invokeStartGoProxy(clz, ctx);
+        JarLoader.installSilentToastHandlersAcrossLoaders(clz.getClassLoader(), clz);
         return true;
     }
 
-    private void bindContext(Class<?> clz, Object init) {
+    private void bindContext(Class<?> clz, Object init, Context ctx) {
         if (init == null) return;
         try {
             Field context = clz.getDeclaredField("c");
             context.setAccessible(true);
-            context.set(init, CatVodHost.app());
+            context.set(init, ctx);
             return;
         } catch (Throwable ignored) {
         }
@@ -73,18 +82,18 @@ class ProtectedInitJar {
             try {
                 if (Modifier.isStatic(field.getModifiers()) || !Context.class.isAssignableFrom(field.getType())) continue;
                 field.setAccessible(true);
-                field.set(init, CatVodHost.app());
+                field.set(init, ctx);
             } catch (Throwable ignored) {
             }
         }
     }
 
-    private boolean bindDexLoader(Class<?> clz, Object init) {
+    private boolean bindDexLoader(Class<?> clz, Object init, Context ctx) {
         if (init == null) return false;
         try {
             Class<?> nativeClass = clz.getClassLoader().loadClass("com.github.catvod.spider.DexNative");
             Method getLoader = nativeClass.getMethod("getLoader", Object.class);
-            Object loader = getLoader.invoke(null, CatVodHost.app());
+            Object loader = getLoader.invoke(null, ctx);
             if (!(loader instanceof DexClassLoader)) return false;
             boolean bound = false;
             for (Class<?> type = clz; type != null; type = type.getSuperclass()) {
@@ -114,10 +123,10 @@ class ProtectedInitJar {
         }
     }
 
-    private void invokeStartGoProxy(Class<?> clz) {
+    private void invokeStartGoProxy(Class<?> clz, Context ctx) {
         try {
             Method method = clz.getMethod("startGoProxy", Context.class);
-            method.invoke(null, CatVodHost.app());
+            method.invoke(null, ctx);
         } catch (Throwable ignored) {
         }
     }

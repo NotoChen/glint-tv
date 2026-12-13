@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- VisionOS / tvOS 26 Detached Floating Liquid Glass Vertical Rail Island -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Concentric Outer Luminous Specular Rim -->
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="315"
+                android:startColor="#30FFFFFF"
+                android:centerColor="#12FFFFFF"
+                android:endColor="#0AFFFFFF"
+                android:type="linear" />
+            <corners android:radius="26dp" />
+        </shape>
+    </item>
+    <!-- Smoked Obsidian Carbon Core -->
+    <item
+        android:bottom="1dp"
+        android:left="1dp"
+        android:right="1dp"
+        android:top="1dp">
+        <shape android:shape="rectangle">
+            <solid android:color="#D60B0D12" />
+            <corners android:radius="25dp" />
+        </shape>
+    </item>
+    <!-- Delicate Inner Top Sheen -->
+    <item
+        android:bottom="1dp"
+        android:left="1dp"
+        android:right="1dp"
+        android:top="1dp">
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="270"
+                android:startColor="#14FFFFFF"
+                android:centerColor="#03FFFFFF"
+                android:endColor="#00FFFFFF"
+                android:type="linear" />
+            <corners android:radius="25dp" />
+        </shape>
+    </item>
+</layer-list>

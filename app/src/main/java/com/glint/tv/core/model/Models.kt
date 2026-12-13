@@ -215,20 +215,42 @@ data class CanonicalWork(
                 }
             }
 
-            // 2. Smart fallback inference from primary country/region
+            // 2. Smart fallback inference from primary country/region so 100% of posters display Year · Language
             val primaryArea = area.trim().split(Regex("[\\s/,、]+")).firstOrNull().orEmpty()
             return when {
-                primaryArea.contains("中国大陆") || primaryArea == "大陆" || primaryArea == "内地" || primaryArea == "中国" || primaryArea.contains("台湾") -> "国语"
+                primaryArea.contains("中国大陆") || primaryArea == "大陆" || primaryArea == "内地" || primaryArea == "中国" || primaryArea.contains("台湾") || primaryArea.contains("新加坡") -> "国语"
                 primaryArea.contains("香港") -> "粤语"
                 primaryArea.contains("韩国") -> "韩语"
                 primaryArea.contains("日本") -> "日语"
-                primaryArea.contains("美国") || primaryArea.contains("英国") || primaryArea.contains("加拿大") || primaryArea.contains("澳大利亚") || primaryArea.contains("爱尔兰") -> "英语"
-                primaryArea.contains("法国") -> "法语"
-                primaryArea.contains("德国") -> "德语"
-                primaryArea.contains("西班牙") -> "西语"
+                primaryArea.contains("美国") || primaryArea.contains("英国") || primaryArea.contains("加拿大") || primaryArea.contains("澳大利亚") || primaryArea.contains("爱尔兰") || primaryArea.contains("新西兰") -> "英语"
+                primaryArea.contains("法国") || primaryArea.contains("比利时") || primaryArea.contains("卢森堡") -> "法语"
+                primaryArea.contains("德国") || primaryArea.contains("奥地利") || primaryArea.contains("瑞士") -> "德语"
+                primaryArea.contains("西班牙") || primaryArea.contains("墨西哥") || primaryArea.contains("阿根廷") || primaryArea.contains("哥伦比亚") || primaryArea.contains("智利") || primaryArea.contains("秘鲁") -> "西语"
+                primaryArea.contains("意大利") -> "意语"
                 primaryArea.contains("泰国") -> "泰语"
                 primaryArea.contains("印度") -> "印语"
                 primaryArea.contains("俄罗斯") -> "俄语"
+                primaryArea.contains("罗马尼亚") -> "罗语"
+                primaryArea.contains("土耳其") -> "土语"
+                primaryArea.contains("波兰") -> "波语"
+                primaryArea.contains("瑞典") -> "瑞语"
+                primaryArea.contains("丹麦") -> "丹语"
+                primaryArea.contains("挪威") -> "挪语"
+                primaryArea.contains("芬兰") -> "芬语"
+                primaryArea.contains("荷兰") -> "荷语"
+                primaryArea.contains("葡萄牙") || primaryArea.contains("巴西") -> "葡语"
+                primaryArea.contains("希腊") -> "希语"
+                primaryArea.contains("伊朗") -> "波斯语"
+                primaryArea.contains("越南") -> "越语"
+                primaryArea.contains("印尼") || primaryArea.contains("印度尼西亚") -> "印尼语"
+                primaryArea.contains("捷克") -> "捷语"
+                primaryArea.contains("匈牙利") -> "匈语"
+                primaryArea.contains("乌克兰") -> "乌语"
+                primaryArea.contains("以色列") -> "希伯来"
+                primaryArea.contains("埃及") || primaryArea.contains("沙特") || primaryArea.contains("摩洛哥") -> "阿语"
+                primaryArea.contains("菲律宾") -> "菲语"
+                primaryArea.contains("马来西亚") -> "马来语"
+                primaryArea.contains("冰岛") -> "冰语"
                 else -> ""
             }
         }
@@ -330,7 +352,10 @@ data class SourceHealthRecord(
     val successCount: Int = 0,
     val failCount: Int = 0,
     val consecutiveFailures: Int = 0,
-    val lastCheckedAt: Long = 0L
+    val lastCheckedAt: Long = 0L,
+    val playSeconds: Double = 0.0,
+    val stallSeconds: Double = 0.0,
+    val observedHeight: Int = 0
 ) : Serializable {
     val effectiveLatencyMs: Long
         get() = when {
@@ -339,6 +364,37 @@ data class SourceHealthRecord(
             avgApiMs > 0 -> avgApiMs
             else -> -1L
         }
+
+    /**
+     * 4D half-life decaying health score (0.0..1.0) inspired by PandaTv's HealthRules:
+     * Availability (0.35) + Playback Stability (0.25) + Startup Speed (0.25) + Observed Quality (0.15),
+     * blended toward neutral baseline (0.50) with a 3-day half-life so temporarily bad sources recover.
+     */
+    fun healthScore(nowMs: Long = System.currentTimeMillis()): Double {
+        val ageDays = if (lastCheckedAt > 0L) maxOf(0.0, (nowMs - lastCheckedAt) / 86_400_000.0) else 0.0
+        val decay = Math.pow(0.5, ageDays / 3.0)
+
+        val availability = (successCount + 1.0) / (successCount + failCount + 2.0)
+        val stability = if (playSeconds > 0.0 || stallSeconds > 0.0) {
+            (1.0 - (stallSeconds / maxOf(playSeconds, 30.0))).coerceIn(0.0, 1.0)
+        } else {
+            0.70
+        }
+        val speed = if (effectiveLatencyMs > 0L) {
+            (1.0 - (effectiveLatencyMs.toDouble() / 5_000.0)).coerceIn(0.0, 1.0)
+        } else {
+            0.50
+        }
+        val quality = when {
+            observedHeight >= 2000 -> 1.0
+            observedHeight >= 1000 -> 0.85
+            observedHeight >= 700 -> 0.65
+            observedHeight > 0 -> 0.40
+            else -> 0.55
+        }
+        val raw = (0.35 * availability + 0.25 * stability + 0.25 * speed + 0.15 * quality).coerceIn(0.0, 1.0)
+        return (0.50 + (raw - 0.50) * decay).coerceIn(0.0, 1.0)
+    }
 
     val tier: SpeedTier
         get() {

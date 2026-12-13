@@ -15,11 +15,20 @@
         app:surface_type="surface_view"
         app:use_controller="false" />
 
+    <!-- Zero-Flash First-Frame Shutter Curtain (lifted strictly in onRenderedFirstFrame) -->
+    <View
+        android:id="@+id/videoShutter"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#000000"
+        android:visibility="gone" />
+
     <!-- Danmaku Overlay (upper half translucent so bottom subtitles stay crystal clear) -->
     <master.flame.danmaku.ui.widget.DanmakuView
         android:id="@+id/danmakuView"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:layout_gravity="top"
         android:alpha="0.82" />
 
     <!-- Click Catcher for Mouse-Only HUD Toggle -->
@@ -76,58 +85,39 @@
         android:textStyle="bold"
         android:visibility="gone" />
 
-    <!-- Bottom-Right Next Episode Auto-Countdown Floating Card -->
-    <LinearLayout
-        android:id="@+id/nextEpOverlay"
+    <!-- Real-Time Cinema Diagnostic HUD ("Stats for Nerds", toggle via INFO key or Settings) -->
+    <TextView
+        android:id="@+id/tvStatsOverlay"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|start"
+        android:layout_marginStart="28dp"
+        android:layout_marginTop="88dp"
+        android:background="@drawable/bg_glass_panel"
+        android:focusable="false"
+        android:fontFamily="monospace"
+        android:lineSpacingExtra="3dp"
+        android:paddingStart="14dp"
+        android:paddingTop="10dp"
+        android:paddingEnd="14dp"
+        android:paddingBottom="10dp"
+        android:textColor="#E8EDF7"
+        android:textSize="11.5sp"
+        android:visibility="gone" />
+
+    <!-- Crowdsourced Exact Intro / Outro Skip Floating Pill (AnimeTV / TheIntroDB) -->
+    <TextView
+        android:id="@+id/tvIntroSkipPill"
+        style="@style/Glint.PillButton"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom|end"
-        android:layout_marginEnd="30dp"
-        android:layout_marginBottom="116dp"
-        android:background="@drawable/bg_glass_panel"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingStart="18dp"
-        android:paddingTop="12dp"
-        android:paddingEnd="16dp"
-        android:paddingBottom="12dp"
-        android:visibility="gone">
-
-        <TextView
-            android:id="@+id/tvNextEpCountdown"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginEnd="14dp"
-            android:text="5 秒后播放下一集"
-            android:textColor="@color/sy_text_primary"
-            android:textSize="14sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/btnNextEpNow"
-            style="@style/Glint.PrimaryButton"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginEnd="8dp"
-            android:paddingStart="14dp"
-            android:paddingTop="6dp"
-            android:paddingEnd="14dp"
-            android:paddingBottom="6dp"
-            android:text="立即播放"
-            android:textSize="12sp" />
-
-        <TextView
-            android:id="@+id/btnNextEpCancel"
-            style="@style/Glint.PillButton"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:paddingStart="12dp"
-            android:paddingTop="6dp"
-            android:paddingEnd="12dp"
-            android:paddingBottom="6dp"
-            android:text="取消"
-            android:textSize="12sp" />
-    </LinearLayout>
+        android:layout_marginEnd="36dp"
+        android:layout_marginBottom="108dp"
+        android:text="⏭ 按确认跳过片头"
+        android:textSize="14sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
 
     <!-- Apple TV Frosted Glass HUD Overlay -->
     <FrameLayout
@@ -189,7 +179,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginEnd="10dp"
-                android:background="@drawable/bg_badge_pill"
+                android:background="@drawable/bg_poster_chip_dark"
                 android:paddingStart="11dp"
                 android:paddingTop="5dp"
                 android:paddingEnd="11dp"
@@ -201,7 +191,7 @@
                 android:id="@+id/tvStreamBadge"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:background="@drawable/bg_badge_pill"
+                android:background="@drawable/bg_poster_chip_dark"
                 android:paddingStart="12dp"
                 android:paddingTop="5dp"
                 android:paddingEnd="12dp"
@@ -211,17 +201,20 @@
                 android:textStyle="bold" />
         </LinearLayout>
 
-        <!-- Bottom Bar (Smooth Cinema Fade + Unclipped 2-Tier Minimalist Controls) -->
+        <!-- Bottom Bar: VisionOS Floating Frosted Glass Cinema Dock -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_gravity="bottom"
-            android:background="@drawable/bg_hud_bottom_scrim"
+            android:layout_marginStart="26dp"
+            android:layout_marginEnd="26dp"
+            android:layout_marginBottom="18dp"
+            android:background="@drawable/bg_floating_rail_island"
             android:orientation="vertical"
-            android:paddingStart="28dp"
-            android:paddingTop="32dp"
-            android:paddingEnd="28dp"
-            android:paddingBottom="20dp">
+            android:paddingStart="22dp"
+            android:paddingTop="14dp"
+            android:paddingEnd="22dp"
+            android:paddingBottom="16dp">
 
             <!-- Sleek 4dp Cinema Progress Row -->
             <LinearLayout
@@ -239,17 +232,16 @@
                     android:textSize="13sp"
                     android:textStyle="bold" />
 
-                <SeekBar
+                <com.glint.tv.ui.widget.GlintTvSeekBar
                     android:id="@+id/seekBar"
                     android:layout_width="0dp"
-                    android:layout_height="wrap_content"
+                    android:layout_height="28dp"
                     android:layout_weight="1"
                     android:max="1000"
-                    android:maxHeight="4dp"
-                    android:minHeight="4dp"
-                    android:progressDrawable="@drawable/bg_seekbar_progress"
-                    android:splitTrack="false"
-                    android:thumb="@drawable/bg_seekbar_thumb" />
+                    android:nextFocusUp="@id/seekBar"
+                    android:nextFocusDown="@id/btnPlayPause"
+                    android:paddingStart="4dp"
+                    android:paddingEnd="4dp" />
 
                 <TextView
                     android:id="@+id/tvTimeTotal"
@@ -262,99 +254,203 @@
             </LinearLayout>
 
             <!-- Clean Unclipped Single-Screen Control Bar (Left: Transport | Right: Drawers & Settings) -->
-            <LinearLayout
-                android:id="@+id/llPlayerControls"
+            <HorizontalScrollView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
+                android:clipChildren="false"
+                android:clipToPadding="false"
+                android:fillViewport="true"
+                android:scrollbars="none">
 
-                <TextView
-                    android:id="@+id/btnPlayPause"
-                    style="@style/Glint.PrimaryButton"
+                <LinearLayout
+                    android:id="@+id/llPlayerControls"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginEnd="8dp"
-                    android:text="❚❚ 暂停" />
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
 
-                <TextView
-                    android:id="@+id/btnRewind"
-                    style="@style/Glint.PillButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="8dp"
-                    android:text="↺ -10秒" />
+                    <TextView
+                        android:id="@+id/btnPlayPause"
+                        style="@style/Glint.PrimaryButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:maxLines="1"
+                        android:nextFocusUp="@id/seekBar"
+                        android:paddingStart="13dp"
+                        android:paddingEnd="13dp"
+                        android:text="❚❚ 暂停" />
 
-                <TextView
-                    android:id="@+id/btnForward"
-                    style="@style/Glint.PillButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="8dp"
-                    android:text="+10秒 ↻" />
+                    <TextView
+                        android:id="@+id/btnRewind"
+                        style="@style/Glint.PillButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:maxLines="1"
+                        android:nextFocusUp="@id/seekBar"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
+                        android:text="↺ -10秒" />
 
-                <TextView
-                    android:id="@+id/btnPrevEp"
-                    style="@style/Glint.PillButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="8dp"
-                    android:text="⏮ 上集" />
+                    <TextView
+                        android:id="@+id/btnForward"
+                        style="@style/Glint.PillButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:maxLines="1"
+                        android:nextFocusUp="@id/seekBar"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
+                        android:text="+10秒 ↻" />
 
-                <TextView
-                    android:id="@+id/btnNextEp"
-                    style="@style/Glint.PillButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="下集 ⏭" />
+                    <TextView
+                        android:id="@+id/btnPrevEp"
+                        style="@style/Glint.PillButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:maxLines="1"
+                        android:nextFocusUp="@id/seekBar"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
+                        android:text="⏮ 上集" />
 
-                <Space
-                    android:layout_width="0dp"
-                    android:layout_height="1dp"
-                    android:layout_weight="1" />
+                    <TextView
+                        android:id="@+id/btnNextEp"
+                        style="@style/Glint.PillButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:maxLines="1"
+                        android:nextFocusUp="@id/seekBar"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
+                        android:text="下集 ⏭" />
 
-                <TextView
-                    android:id="@+id/btnDrawerEpisodes"
-                    style="@style/Glint.PillButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="8dp"
-                    android:text="选集" />
+                    <Space
+                        android:layout_width="0dp"
+                        android:layout_height="1dp"
+                        android:layout_weight="1" />
 
-                <TextView
-                    android:id="@+id/btnDrawerSources"
-                    style="@style/Glint.PillButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="8dp"
-                    android:text="换源" />
+                    <TextView
+                        android:id="@+id/btnDrawerEpisodes"
+                        style="@style/Glint.PillButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:maxLines="1"
+                        android:nextFocusUp="@id/seekBar"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
+                        android:text="选集" />
 
-                <TextView
-                    android:id="@+id/btnDrawerTracks"
-                    style="@style/Glint.PillButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="8dp"
-                    android:text="音轨/字幕" />
+                    <TextView
+                        android:id="@+id/btnDrawerSources"
+                        style="@style/Glint.PillButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:maxLines="1"
+                        android:nextFocusUp="@id/seekBar"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
+                        android:text="换源" />
 
-                <TextView
-                    android:id="@+id/btnSpeed"
-                    style="@style/Glint.PillButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="8dp"
-                    android:text="1.0x" />
+                    <TextView
+                        android:id="@+id/btnDrawerTracks"
+                        style="@style/Glint.PillButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:maxLines="1"
+                        android:nextFocusUp="@id/seekBar"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
+                        android:text="音轨/字幕" />
 
-                <TextView
-                    android:id="@+id/btnDrawerSettings"
-                    style="@style/Glint.PillButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="⚙ 播放设置" />
-            </LinearLayout>
+                    <TextView
+                        android:id="@+id/btnSpeed"
+                        style="@style/Glint.PillButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:maxLines="1"
+                        android:nextFocusUp="@id/seekBar"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
+                        android:text="1.0x" />
+
+                    <TextView
+                        android:id="@+id/btnDrawerSettings"
+                        style="@style/Glint.PillButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:drawableStart="@drawable/ic_sliders_mini"
+                        android:drawablePadding="6dp"
+                        android:maxLines="1"
+                        android:nextFocusUp="@id/seekBar"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
+                        android:text="播放设置" />
+                </LinearLayout>
+            </HorizontalScrollView>
         </LinearLayout>
     </FrameLayout>
+
+    <!-- Bottom-Right Next Episode Auto-Countdown Floating Card (above HUD for direct D-Pad reachability) -->
+    <LinearLayout
+        android:id="@+id/nextEpOverlay"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|end"
+        android:layout_marginEnd="30dp"
+        android:layout_marginBottom="116dp"
+        android:background="@drawable/bg_glass_panel"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="18dp"
+        android:paddingTop="12dp"
+        android:paddingEnd="16dp"
+        android:paddingBottom="12dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/tvNextEpCountdown"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="14dp"
+            android:text="5 秒后播放下一集"
+            android:textColor="@color/sy_text_primary"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btnNextEpNow"
+            style="@style/Glint.PrimaryButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="8dp"
+            android:paddingStart="14dp"
+            android:paddingTop="6dp"
+            android:paddingEnd="14dp"
+            android:paddingBottom="6dp"
+            android:text="立即播放"
+            android:textSize="12sp" />
+
+        <TextView
+            android:id="@+id/btnNextEpCancel"
+            style="@style/Glint.PillButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingStart="12dp"
+            android:paddingTop="6dp"
+            android:paddingEnd="12dp"
+            android:paddingBottom="6dp"
+            android:text="取消"
+            android:textSize="12sp" />
+    </LinearLayout>
 
     <!-- tvOS Control Center Style Floating Frosted Glass Drawer -->
     <LinearLayout
@@ -381,9 +477,11 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
+                android:fontFamily="sans-serif-medium"
+                android:letterSpacing="0.02"
                 android:text="选集"
                 android:textColor="@color/sy_text_primary"
-                android:textSize="18sp"
+                android:textSize="18.5sp"
                 android:textStyle="bold" />
 
             <TextView

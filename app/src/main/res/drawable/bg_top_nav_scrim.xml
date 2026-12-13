@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <!-- Soft top fade behind floating Apple TV pill dock navigation -->
+    <gradient
+        android:angle="270"
+        android:startColor="#D906080E"
+        android:centerColor="#7806080E"
+        android:endColor="#0006080E"
+        android:type="linear" />
+</shape>

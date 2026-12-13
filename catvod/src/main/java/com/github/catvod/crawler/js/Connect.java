@@ -36,17 +36,23 @@ public class Connect {
             JSObject jsHeader = ctx.createNewJSObject();
             setHeader(ctx, res, jsHeader);
             ctx.setProperty(jsObject, "headers", jsHeader);
-            if (req.getBuffer() == 0) ctx.setProperty(jsObject, "content", new String(res.body().bytes(), req.getCharset()));
-            if (req.getBuffer() == 1) {
-                JSArray array = ctx.createNewJSArray();
-                byte[] bytes = res.body().bytes();
-                for (int i = 0; i < bytes.length; i++) array.set((int) bytes[i], i);
-                ctx.setProperty(jsObject, "content", array);
+            if (res.body() != null) {
+                if (req.getBuffer() == 0) ctx.setProperty(jsObject, "content", new String(res.body().bytes(), req.getCharset()));
+                if (req.getBuffer() == 1) {
+                    JSArray array = ctx.createNewJSArray();
+                    byte[] bytes = res.body().bytes();
+                    for (int i = 0; i < bytes.length; i++) array.set((int) bytes[i], i);
+                    ctx.setProperty(jsObject, "content", array);
+                }
+                if (req.getBuffer() == 2) ctx.setProperty(jsObject, "content", Base64.encodeToString(res.body().bytes(), Base64.DEFAULT | Base64.NO_WRAP));
             }
-            if (req.getBuffer() == 2) ctx.setProperty(jsObject, "content", Base64.encodeToString(res.body().bytes(), Base64.DEFAULT | Base64.NO_WRAP));
             return jsObject;
         } catch (Exception e) {
             return error(ctx);
+        } finally {
+            if (res != null) {
+                try { res.close(); } catch (Throwable ignored) {}
+            }
         }
     }
 

@@ -21,6 +21,21 @@ object PanFilter {
     private val learnedApis = CopyOnWriteArraySet<String>()
     @Volatile
     var filterCamEnabled: Boolean = true
+    @Volatile
+    var familySafeMode: Boolean = false
+
+    private val FAMILY_SAFE_BLOCK_TOKENS = arrayOf(
+        "恐怖", "惊悚", "血腥", "僵尸", "鬼片", "丧尸", "限制级", "r级", "18+", "成人", "午夜", "情色", "伦理", "三级",
+        "犯罪", "黑帮", "暴力", "杀手", "虐杀", "禁片", "nc-17", "nsfw", "av", "色情"
+    )
+
+    fun isBlockedByFamilySafeMode(title: String?, typeName: String? = "", remarks: String? = ""): Boolean {
+        if (!familySafeMode) return false
+        val combined = "${safeLower(title)} ${safeLower(typeName)} ${safeLower(remarks)}"
+        return FAMILY_SAFE_BLOCK_TOKENS.any { token ->
+            if (token == "av") containsWordBoundary(combined, "av") else combined.contains(token)
+        }
+    }
 
     fun attachStore(learnedStore: LearnedStore) {
         store = learnedStore
@@ -31,19 +46,20 @@ object PanFilter {
     private val PAN_KEYWORDS = arrayOf(
         "网盘", "云盘", "盘搜", "搜盘", "盘聚", "盘友", "盘库", "盘迷", "盘她", "盘他", "爱盘", "全盘", "四盘", "原盘",
         "分享盘", "小纸条", "玩偶", "木偶", "蜡笔", "虎斑", "雷鲸", "花卷", "七味", "蜗牛", "逸动", "多多", "快影", "剧透",
+        "二小", "欧歌", "至臻",
         "夸克", "夸父", "quark", "优汐", "抠抠", "嘟嘟",
         "阿里云盘", "阿里盘", "alipan", "aliyunpan", "aliyundrive",
         "115网盘", "115盘", "115云", "115share", "115┃", "115分享",
-        "uc网盘", "uc盘", "ucpan", "ucdisk", "drive.uc.cn",
+        "uc网盘", "uc盘", "ucpan", "ucdisk", "drive.uc.cn", "uc4k", "uc原画",
         "天翼云盘", "天翼盘", "tianyi", "cloud.189.cn", "189pan",
         "移动云盘", "和彩云", "caiyun", "139pan", "yun.139.com",
         "百度网盘", "百度云盘", "baidupan", "pan.baidu.com",
-        "123网盘", "123盘", "123pan", "123684",
+        "123网盘", "123盘", "123pan", "123684", "123865",
         "迅雷云盘", "迅雷网盘", "pan.xunlei.com", "xunleipan",
         "蓝奏", "lanzou",
-        "pikpak",
+        "pikpak", "mypikpak",
         "alist", "webdav", "emby",
-        "磁力", "magnet", "bt天堂", "种子", "配置┃中心", "配置中心"
+        "磁力", "magnet", "bt天堂", "种子", "配置┃中心", "配置中心", "扫码登录", "网盘登录"
     )
 
     private val PAN_API_TOKENS = arrayOf(
@@ -53,7 +69,7 @@ object PanFilter {
         "csp_gitcafe", "csp_alist", "csp_webdav", "csp_115", "csp_123",
         "csp_tianyi", "csp_uc", "csp_baidu", "csp_thunder", "csp_xunlei", "csp_yunpan",
         "csp_yingso", "csp_tgsou", "csp_tgsearch", "csp_ouge", "csp_mihdr", "csp_zhizhen",
-        "csp_duoduo", "csp_xiaosa", "csp_muou", "csp_wanou",
+        "csp_duoduo", "csp_xiaosa", "csp_muou", "csp_wanou", "csp_yidong",
         "csp_mydrive", "csp_mypan", "csp_panconfig", "csp_seedhub",
         "csp_s_zps", "csp_ypanso", "csp_bpanso", "csp_kkss", "csp_uuss",
         "csp_ainewhuajuan", "csp_ainewwogg", "csp_ainewguanying", "csp_aiqwmkv",
@@ -63,6 +79,9 @@ object PanFilter {
         "csp_fakeai115share", "csp_emby", "csp_soaihaiyin", "csp_soaipansoo",
         "csp_soaiaipan", "csp_sokaka", "csp_soaiquanpan", "csp_sixv",
         "csp_manjuai", "csp_duanjuai",
+        "csp_wexconfig", "csp_wexquark", "csp_wexali", "csp_wexuc", "csp_wex115",
+        "csp_wex123", "csp_wextianyi", "csp_wexbaidu", "csp_wexbaiduyun", "csp_wexxunlei",
+        "csp_wexyidong", "csp_wexemby", "csp_wexalist", "csp_wexalllive",
         "type=quark", "type=uc", "type=ali", "type=115", "type=123", "type=baidu",
         "type=tianyi", "type=mobile", "type=xunlei", "type=pan", "type=alist"
     )
@@ -167,9 +186,18 @@ object PanFilter {
         val lower = safeLower(flag)
         if (lower.isEmpty()) return false
         if (PAN_KEYWORDS.any { lower.contains(it) }) return true
+        if (containsWordBoundary(lower, "uc") || lower.startsWith("uc") && (lower.length <= 4 || lower.contains("4k") || lower.contains("原画") || lower.contains("线") || lower.contains("盘") || lower.contains("普画"))) {
+            return true
+        }
+        if (containsWordBoundary(lower, "pan") || containsWordBoundary(lower, "ali") || containsWordBoundary(lower, "push")) {
+            return true
+        }
         return lower.contains("夸克") || lower.contains("阿里") || lower.contains("115")
-            || lower.contains("天翼") || (lower.contains("uc") && lower.contains("盘"))
+            || lower.contains("天翼") || lower.contains("189") || lower.contains("139")
+            || lower.contains("移动4k") || lower.contains("移动云") || lower.contains("百度")
+            || lower.contains("123") && (lower.contains("盘") || lower.contains("云") || lower.contains("4k") || lower.contains("原画"))
             || lower.contains("迅雷") || lower.contains("网盘") || lower.contains("云盘")
+            || lower.contains("推送") || lower.contains("扫码") || lower.contains("登录")
             || lower.contains("预告") || lower.contains("花絮")
             || lower.contains("解说") || lower.contains("速看") || lower.contains("影评") || lower.contains("混剪")
     }
@@ -220,6 +248,9 @@ object PanFilter {
             || gLower.contains("伦理") || gLower.contains("福利") || gLower.contains("里番")
             || gLower.contains("情色") || gLower.contains("午夜") || gLower.contains("演唱会")
         ) {
+            return true
+        }
+        if (isBlockedByFamilySafeMode(t, typeName, remarks)) {
             return true
         }
         if (tLower.contains("演唱会") || tLower.contains("mv合集") || tLower.contains("纯享mv")
@@ -336,34 +367,94 @@ object PanFilter {
         return p
     }
 
+    private val PAN_PROXY_DO_TOKENS = setOf(
+        "quark", "ali", "alipan", "aliyun", "uc", "115", "123", "123pan",
+        "tianyi", "189", "baidu", "baiduyun", "xunlei", "thunder", "yidong", "139", "caiyun",
+        "pan", "yunpan", "cloud", "pikpak", "alist", "webdav", "emby", "push",
+        "wexquark", "wexali", "wexuc", "wex115", "wex123", "wextianyi", "wexbaidu",
+        "wexbaiduyun", "wexxunlei", "wexyidong", "wexconfig", "wexscan", "scan", "qrcode", "login"
+    )
+
+    fun isPanProxyParams(params: Map<String, String>): Boolean {
+        val doVal = safeLower(params["do"])
+        if (doVal.isNotEmpty() && (doVal in PAN_PROXY_DO_TOKENS || PAN_PROXY_DO_TOKENS.any { it.length >= 4 && doVal.contains(it) })) {
+            return true
+        }
+        val typeVal = safeLower(params["type"])
+        if (typeVal.isNotEmpty() && (typeVal == "qrcode" || typeVal == "login" || typeVal == "cookie" || typeVal == "token" || typeVal in PAN_PROXY_DO_TOKENS)) {
+            return true
+        }
+        val siteVal = safeLower(params["site"])
+        if (siteVal.isNotEmpty() && PAN_API_TOKENS.any { siteVal.contains(it) }) {
+            return true
+        }
+        return false
+    }
+
     fun isPanPlayUrl(url: String?): Boolean {
         val lower = safeLower(url)
         if (lower.isEmpty()) return false
-        return lower.startsWith("magnet:")
+        if (lower.startsWith("magnet:")
             || lower.startsWith("ed2k://")
             || lower.startsWith("thunder://")
+            || lower.startsWith("push://")
+            || lower.startsWith("push_agent")
             || lower.contains("pan.quark.cn")
             || lower.contains("www.alipan.com")
             || lower.contains("www.aliyundrive.com")
             || lower.contains("drive.uc.cn")
             || lower.contains("pan.baidu.com")
             || lower.contains("cloud.189.cn")
+            || lower.contains("yun.139.com")
+            || lower.contains("caiyun.139.com")
             || lower.contains("115.com/s/")
+            || lower.contains("115cdn")
             || lower.contains("123pan.com/s/")
+            || lower.contains("123684.com/s/")
+            || lower.contains("123865.com/s/")
             || lower.contains("pan.xunlei.com")
+            || lower.contains("mypikpak.com")
+        ) return true
+
+        // Catch local CatVod proxy URLs targeting cloud-drive handlers (e.g. /proxy?do=quark&...)
+        if (lower.contains("/proxy?") || lower.startsWith("proxy://")) {
+            val doMatch = Regex("[?&]do=([^&]+)").find(lower)?.groupValues?.getOrNull(1).orEmpty()
+            if (doMatch.isNotEmpty() && (doMatch in PAN_PROXY_DO_TOKENS || PAN_PROXY_DO_TOKENS.any { it.length >= 4 && doMatch.contains(it) })) {
+                return true
+            }
+        }
+
+        // Catch static "please login / scan QR code for cloud drive" placeholder tip videos
+        if (lower.endsWith(".mp4") || lower.contains(".mp4?") || lower.endsWith(".m3u8")) {
+            val pathPart = lower.substringBefore('?')
+            val tipTokens = arrayOf(
+                "/tishi", "cookie.mp4", "login.mp4", "qrcode.mp4", "token.mp4",
+                "quark.mp4", "alipan.mp4", "ucpan.mp4", "115.mp4", "wangpan", "网盘", "扫码", "登录"
+            )
+            if (tipTokens.any { pathPart.contains(it) }) return true
+        }
+        return false
     }
 
     fun isPanCookieErrorMsg(msg: String?): Boolean {
         val lower = safeLower(msg)
         if (lower.isEmpty()) return false
+        val directAuthPhrases = arrayOf(
+            "请扫码登录", "扫码登录", "请配置cookie", "请设置cookie", "请配置token",
+            "请先登录网盘", "网盘未登录", "未登录网盘", "请绑定网盘", "未绑定网盘",
+            "前往配置中心", "配置中心扫码", "cookie失效", "cookie已过期", "token失效", "token已过期",
+            "请登录夸克", "请登录阿里", "请登录uc", "请登录115", "请登录天翼", "请登录百度", "请登录迅雷"
+        )
+        if (directAuthPhrases.any { lower.contains(it) }) return true
         val mentionsPan = lower.contains("网盘") || lower.contains("云盘")
             || lower.contains("夸克") || lower.contains("quark")
             || lower.contains("阿里") || lower.contains("alipan")
-            || lower.contains("115") || lower.contains("uc")
+            || lower.contains("115") || containsWordBoundary(lower, "uc")
             || lower.contains("天翼") || lower.contains("百度") || lower.contains("123")
+            || lower.contains("迅雷") || lower.contains("移动云")
         val mentionsAuth = lower.contains("cookie") || lower.contains("token")
-            || lower.contains("配置中心") || lower.contains("登录") || lower.contains("扫码")
-            || lower.contains("授权") || lower.contains("vip")
+            || lower.contains("配置中心") || lower.contains("登录") || lower.contains("登陆")
+            || lower.contains("扫码") || lower.contains("授权") || lower.contains("vip")
         return mentionsPan && mentionsAuth
     }
 

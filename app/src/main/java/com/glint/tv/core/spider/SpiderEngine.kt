@@ -48,7 +48,8 @@ data class HomePayload(
  */
 class SpiderEngine(
     private val repoManager: MultiRepoManager,
-    private val healthEngine: SourceHealthEngine
+    private val healthEngine: SourceHealthEngine,
+    private val pluginClient: SpiderPluginClient? = null
 ) {
 
     companion object {
@@ -88,9 +89,13 @@ class SpiderEngine(
         20,
         45L,
         TimeUnit.SECONDS,
-        LinkedBlockingQueue(64),
-        ThreadPoolExecutor.DiscardOldestPolicy()
-    ).apply { allowCoreThreadTimeOut(true) }
+        LinkedBlockingQueue(64)
+    ) { r, _ ->
+        // Explicitly cancel rejected futures so callers in runHardTimeout never block until timeout
+        if (r is java.util.concurrent.Future<*>) {
+            r.cancel(false)
+        }
+    }.apply { allowCoreThreadTimeOut(true) }
 
     fun clearCaches() {
         categoryCache.clear()
@@ -116,6 +121,15 @@ class SpiderEngine(
     }
 
     fun proxyInvoke(params: Map<String, String>): Array<Any>? {
+        if (PanFilter.isPanProxyParams(params)) {
+            Log.i(TAG, "Blocked cloud-drive spider proxy request: do=${params["do"]} type=${params["type"]}")
+            return null
+        }
+        val client = pluginClient
+        if (client != null) {
+            val remote = runCatching { client.proxyInvoke(params) }.getOrNull()
+            if (remote != null) return remote
+        }
         for (rt in repoManager.getAllRuntimes()) {
             val res = runCatching { rt.jarLoader.proxyInvoke(params) }.getOrNull()
             if (res != null) return res
@@ -123,6 +137,27 @@ class SpiderEngine(
             if (jsRes != null) return jsRes
         }
         return null
+    }
+
+    private fun invokeIsolatedSpider(
+        site: SiteConfig,
+        op: String,
+        extraParams: JSONObject? = null,
+        timeoutMs: Long = 8000L
+    ): SpiderPluginClient.PluginCallResult? {
+        val client = pluginClient ?: return null
+        val rt = repoManager.getRuntimeForSite(site) ?: return SpiderPluginClient.PluginCallResult(ok = false, nullSpider = true)
+        return client.callSpider(
+            repoId = rt.repoId,
+            mainJar = rt.mainJar,
+            rawKey = site.rawKey,
+            api = site.api,
+            ext = site.ext,
+            jar = site.jar,
+            op = op,
+            extraParams = extraParams,
+            timeoutMs = timeoutMs
+        )
     }
 
     private suspend fun <T> runHardTimeout(timeoutMs: Long, block: () -> T?): T? = withContext(Dispatchers.IO) {
@@ -150,18 +185,28 @@ class SpiderEngine(
         val result = runHardTimeout(timeoutMs) {
             when (site.type) {
                 3 -> {
-                    val sp = obtainSpider(site)
-                    if (sp is SpiderNull) return@runHardTimeout null
-                    val homeJson = sp.homeContent(false)
-                    var payload = parseHomeJson(homeJson, site)
-                    if (payload != null && payload.items.isEmpty()) {
-                        val extra = runCatching { sp.homeVideoContent() }.getOrNull()
-                        if (!extra.isNullOrBlank()) {
-                            val extraItems = parseVodListJson(extra, site)
-                            payload = payload.copy(items = extraItems)
+                    val isolated = invokeIsolatedSpider(site, "home", timeoutMs = timeoutMs)
+                    if (isolated != null) {
+                        if (!isolated.ok || isolated.nullSpider) return@runHardTimeout null
+                        var payload = parseHomeJson(isolated.data, site)
+                        if (payload != null && payload.items.isEmpty() && isolated.extra.isNotBlank()) {
+                            payload = payload.copy(items = parseVodListJson(isolated.extra, site))
                         }
+                        payload
+                    } else {
+                        val sp = obtainSpider(site)
+                        if (sp is SpiderNull) return@runHardTimeout null
+                        val homeJson = sp.homeContent(false)
+                        var payload = parseHomeJson(homeJson, site)
+                        if (payload != null && payload.items.isEmpty()) {
+                            val extra = runCatching { sp.homeVideoContent() }.getOrNull()
+                            if (!extra.isNullOrBlank()) {
+                                val extraItems = parseVodListJson(extra, site)
+                                payload = payload.copy(items = extraItems)
+                            }
+                        }
+                        payload
                     }
-                    payload
                 }
                 1, 4 -> {
                     val url = buildCmsUrl(site.api, mapOf("ac" to "videolist"))
@@ -198,11 +243,30 @@ class SpiderEngine(
         val items = runHardTimeout(timeoutMs) {
             when (site.type) {
                 3 -> {
-                    val sp = obtainSpider(site)
-                    if (sp is SpiderNull) return@runHardTimeout emptyList()
-                    val extMap = HashMap(filters)
-                    val json = sp.categoryContent(tid, page.toString(), extMap.isNotEmpty(), extMap)
-                    parseVodListJson(json, site)
+                    val isolated = invokeIsolatedSpider(
+                        site,
+                        "category",
+                        JSONObject().apply {
+                            put("tid", tid)
+                            put("page", page.toString())
+                            if (filters.isNotEmpty()) {
+                                put("filters", JSONObject().apply {
+                                    for ((k, v) in filters) put(k, v)
+                                })
+                            }
+                        },
+                        timeoutMs = timeoutMs
+                    )
+                    if (isolated != null) {
+                        if (!isolated.ok || isolated.nullSpider) return@runHardTimeout emptyList()
+                        parseVodListJson(isolated.data, site)
+                    } else {
+                        val sp = obtainSpider(site)
+                        if (sp is SpiderNull) return@runHardTimeout emptyList()
+                        val extMap = HashMap(filters)
+                        val json = sp.categoryContent(tid, page.toString(), extMap.isNotEmpty(), extMap)
+                        parseVodListJson(json, site)
+                    }
                 }
                 1, 4 -> {
                     val params = linkedMapOf("ac" to "detail", "t" to tid, "pg" to page.toString())
@@ -234,10 +298,24 @@ class SpiderEngine(
         val items = runHardTimeout(timeoutMs) {
             when (site.type) {
                 3 -> {
-                    val sp = obtainSpider(site)
-                    if (sp is SpiderNull) return@runHardTimeout emptyList()
-                    val json = sp.searchContent(keyword, true)
-                    parseVodListJson(json, site)
+                    val isolated = invokeIsolatedSpider(
+                        site,
+                        "search",
+                        JSONObject().apply {
+                            put("keyword", keyword)
+                            put("quick", true)
+                        },
+                        timeoutMs = timeoutMs
+                    )
+                    if (isolated != null) {
+                        if (!isolated.ok || isolated.nullSpider) return@runHardTimeout emptyList()
+                        parseVodListJson(isolated.data, site)
+                    } else {
+                        val sp = obtainSpider(site)
+                        if (sp is SpiderNull) return@runHardTimeout emptyList()
+                        val json = sp.searchContent(keyword, true)
+                        parseVodListJson(json, site)
+                    }
                 }
                 1, 4 -> {
                     val url = buildCmsUrl(site.api, mapOf("ac" to "detail", "wd" to keyword))
@@ -266,10 +344,21 @@ class SpiderEngine(
         val detail = runHardTimeout(timeoutMs) {
             when (site.type) {
                 3 -> {
-                    val sp = obtainSpider(site)
-                    if (sp is SpiderNull) return@runHardTimeout null
-                    val json = sp.detailContent(listOf(vodId))
-                    parseDetailJson(json, site, vodId)
+                    val isolated = invokeIsolatedSpider(
+                        site,
+                        "detail",
+                        JSONObject().apply { put("vodId", vodId) },
+                        timeoutMs = timeoutMs
+                    )
+                    if (isolated != null) {
+                        if (!isolated.ok || isolated.nullSpider) return@runHardTimeout null
+                        parseDetailJson(isolated.data, site, vodId)
+                    } else {
+                        val sp = obtainSpider(site)
+                        if (sp is SpiderNull) return@runHardTimeout null
+                        val json = sp.detailContent(listOf(vodId))
+                        parseDetailJson(json, site, vodId)
+                    }
                 }
                 1, 4 -> {
                     val url = buildCmsUrl(site.api, mapOf("ac" to "detail", "ids" to vodId))
@@ -289,6 +378,14 @@ class SpiderEngine(
         if (detail != null && detail.flagGroups.isNotEmpty()) {
             healthEngine.recordApiSuccess(site.key, elapsed)
             Log.i(TAG, "fetchDetail ok [${site.repoTag}·${site.displayName}] flags=${detail.flagGroups.size} eps=${detail.flagGroups.first().episodes.size} in ${elapsed}ms")
+        } else if (detail != null && detail.flagGroups.isEmpty() && detail.filteredPanFlagCount > 0) {
+            // Every single play line returned by this site was a cloud-drive line -> auto-learn & blacklist
+            if (!site.api.contains("libvio", ignoreCase = true)) {
+                PanFilter.markRuntimePanSite(site.api)
+                repoManager.removeRuntimeLearnedPanSites()
+            }
+            healthEngine.recordFailure(site.key)
+            Log.i(TAG, "fetchDetail pan-only [${site.repoTag}·${site.displayName}] filtered=${detail.filteredPanFlagCount}, learned & removed")
         } else if (detail == null) {
             healthEngine.recordFailure(site.key)
         }
@@ -316,27 +413,43 @@ class SpiderEngine(
             var subUrl = ""
 
             if (site.type == 3) {
-                val sp = obtainSpider(site)
-                if (sp !is SpiderNull) {
-                    val resJson = sp.playerContent(flagName, episodeUrl, vipFlags)
-                    if (!resJson.isNullOrBlank()) {
-                        val obj = JSONObject(resJson)
-                        rawUrl = obj.optString("url", episodeUrl).trim()
-                        parseFlag = obj.optInt("parse", 0)
-                        jxFlag = obj.optInt("jx", 0)
-                        danmaku = obj.optString("danmaku", "").trim()
-                        subUrl = obj.optString("subt", "").trim()
-                        val msg = obj.optString("msg", "").trim()
-                        if (PanFilter.isPanCookieErrorMsg(msg) || PanFilter.isPanCookieErrorMsg(rawUrl)) {
-                            PanFilter.markRuntimePanSite(site.api)
-                            repoManager.removeRuntimeLearnedPanSites()
-                            return@runHardTimeout ResolvedPlayUrl(
-                                errorMessage = msg.ifEmpty { "检测到隐蔽网盘源（需网盘Cookie），已自动拉黑" },
-                                isPanCookieError = true
-                            )
+                val resJson = invokeIsolatedSpider(
+                    site,
+                    "player",
+                    JSONObject().apply {
+                        put("flag", flagName)
+                        put("episodeUrl", episodeUrl)
+                        put("vipFlags", JSONArray(vipFlags))
+                    },
+                    timeoutMs = timeoutMs
+                )?.let { if (it.ok && !it.nullSpider) it.data else null }
+                    ?: run {
+                        if (pluginClient != null) null
+                        else {
+                            val sp = obtainSpider(site)
+                            if (sp !is SpiderNull) sp.playerContent(flagName, episodeUrl, vipFlags) else null
                         }
-                        parseHeaders(obj.opt("header"), headers)
                     }
+                if (!resJson.isNullOrBlank()) {
+                    val obj = JSONObject(resJson)
+                    rawUrl = obj.optString("url", episodeUrl).trim()
+                    parseFlag = obj.optInt("parse", 0)
+                    jxFlag = obj.optInt("jx", 0)
+                    danmaku = obj.optString("danmaku", "").trim()
+                    subUrl = obj.optString("subt", "").trim()
+                    val msg = obj.optString("msg", "").trim()
+                    if (PanFilter.isPanCookieErrorMsg(msg) || PanFilter.isPanCookieErrorMsg(rawUrl)) {
+                        PanFilter.markRuntimePanSite(site.api)
+                        repoManager.removeRuntimeLearnedPanSites()
+                        return@runHardTimeout ResolvedPlayUrl(
+                            errorMessage = msg.ifEmpty { "检测到隐蔽网盘源（需网盘Cookie），已自动拉黑" },
+                            isPanCookieError = true
+                        )
+                    }
+                    parseHeaders(obj.opt("header"), headers)
+                } else if (!looksPlayable(episodeUrl)) {
+                    // Fail fast when isolated spider returns empty/error on an opaque ID instead of wasting 22s sniffing it.
+                    return@runHardTimeout ResolvedPlayUrl(errorMessage = "插件解析失败，切换备用源")
                 }
             } else if (site.type == 4) {
                 val url = buildCmsUrl(site.api, mapOf("play" to episodeUrl, "flag" to flagName))
@@ -351,11 +464,11 @@ class SpiderEngine(
             }
 
             if (PanFilter.isPanPlayUrl(rawUrl) || PanFilter.isPanCookieErrorMsg(rawUrl)) {
-                if (PanFilter.isPanCookieErrorMsg(rawUrl)) {
+                if (!site.api.contains("libvio", ignoreCase = true)) {
                     PanFilter.markRuntimePanSite(site.api)
                     repoManager.removeRuntimeLearnedPanSites()
                 }
-                return@runHardTimeout ResolvedPlayUrl(errorMessage = "已拦截网盘播放地址", isPanCookieError = true)
+                return@runHardTimeout ResolvedPlayUrl(errorMessage = "已拦截网盘播放地址并自动拉黑该源", isPanCookieError = true)
             }
 
             if (rawUrl.isNotBlank() && parseFlag == 0 && jxFlag == 0 && looksPlayable(rawUrl)) {
@@ -416,7 +529,7 @@ class SpiderEngine(
             val reqUrl = parse.url + URLEncoder.encode(rawUrl, "UTF-8")
             val b = Request.Builder().url(reqUrl).header("User-Agent", UA)
             parse.headers.forEach { (k, v) -> b.header(k, v) }
-            OkHttp.client(7000L).newCall(b.build()).execute().use { res ->
+            OkHttp.client(4000L).newCall(b.build()).execute().use { res ->
                 if (!res.isSuccessful) return null
                 val body = res.body?.string() ?: return null
                 val obj = JSONObject(body)

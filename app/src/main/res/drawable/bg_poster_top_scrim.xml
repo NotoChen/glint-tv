@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <!-- Subtle top edge vignette anchoring Year/Lang and Rating chips on bright posters -->
+    <gradient
+        android:angle="270"
+        android:startColor="#7305070B"
+        android:centerColor="#2605070B"
+        android:endColor="#0005070B"
+        android:type="linear" />
+</shape>

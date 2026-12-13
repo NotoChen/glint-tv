@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <!-- Velvety Cinema Lower-Third Scrim melting cleanly into dark OLED poster base -->
+    <gradient
+        android:angle="270"
+        android:startColor="#00050608"
+        android:centerColor="#A6050608"
+        android:endColor="#F4050608"
+        android:type="linear" />
+</shape>

@@ -120,13 +120,52 @@ abstract class AppDatabase : RoomDatabase() {
     private val _favoritesFlow = MutableStateFlow<List<FavoriteEntity>>(emptyList())
     val favoritesFlow: StateFlow<List<FavoriteEntity>> = _favoritesFlow.asStateFlow()
 
-    val watchedKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val _favoriteUpdatesFlow = MutableStateFlow<Map<String, String>>(emptyMap())
+    val favoriteUpdatesFlow: StateFlow<Map<String, String>> = _favoriteUpdatesFlow.asStateFlow()
+
+    fun setFavoriteUpdateAlert(canonicalKey: String, label: String) {
+        if (canonicalKey.isBlank() || label.isBlank()) return
+        val cur = _favoriteUpdatesFlow.value
+        if (cur[canonicalKey] == label) return
+        val next = HashMap(cur)
+        next[canonicalKey] = label
+        _favoriteUpdatesFlow.value = next
+    }
+
+    fun clearFavoriteUpdateAlert(canonicalKey: String) {
+        val cur = _favoriteUpdatesFlow.value
+        if (!cur.containsKey(canonicalKey)) return
+        val next = HashMap(cur)
+        next.remove(canonicalKey)
+        _favoriteUpdatesFlow.value = next
+    }
+
+    suspend fun acknowledgeFavoriteEpisode(canonicalKey: String, latestRemarks: String) = withContext(Dispatchers.IO) {
+        if (canonicalKey.isBlank()) return@withContext
+        clearFavoriteUpdateAlert(canonicalKey)
+        val existing = favoriteDao().getByKeySync(canonicalKey) ?: return@withContext
+        if (latestRemarks.isNotBlank() && latestRemarks != existing.remarks) {
+            favoriteDao().upsertSync(existing.copy(remarks = latestRemarks))
+            _favoritesFlow.value = favoriteDao().getAllSync(100)
+        }
+    }
+
+    @Volatile
+    var watchedKeys: Set<String> = emptySet()
+        private set
 
     private fun syncWatchedKeys(list: List<WatchHistoryEntity>) {
-        watchedKeys.clear()
+        val next = HashSet<String>(list.size)
         for (h in list) {
-            if (h.progressPercent >= 90) watchedKeys.add(h.canonicalKey)
+            if (h.progressPercent >= 90) next.add(h.canonicalKey)
         }
+        watchedKeys = next
+    }
+
+    fun markWatchedKey(canonicalKey: String, watched: Boolean) {
+        val next = HashSet(watchedKeys)
+        if (watched) next.add(canonicalKey) else next.remove(canonicalKey)
+        watchedKeys = next
     }
 
     suspend fun refreshHistoryFlow() = withContext(Dispatchers.IO) {
@@ -145,6 +184,26 @@ abstract class AppDatabase : RoomDatabase() {
 
     suspend fun upsertFavoriteEntity(entity: FavoriteEntity) = withContext(Dispatchers.IO) {
         favoriteDao().upsertSync(entity)
+        _favoritesFlow.value = favoriteDao().getAllSync(100)
+    }
+
+    /**
+     * Atomically imports backup favorites & watch history in a SINGLE SQLite transaction
+     * (replaces up to 400 individual auto-commit fsyncs & full-table flow reloads).
+     */
+    suspend fun importBackupBatch(
+        favorites: List<FavoriteEntity>,
+        history: List<WatchHistoryEntity>
+    ) = withContext(Dispatchers.IO) {
+        runInTransaction {
+            val fDao = favoriteDao()
+            for (fav in favorites) fDao.upsertSync(fav)
+            val hDao = watchHistoryDao()
+            for (h in history) hDao.upsertSync(h)
+        }
+        val recent = watchHistoryDao().getRecentSync(60)
+        syncWatchedKeys(recent)
+        _recentFlow.value = recent
         _favoritesFlow.value = favoriteDao().getAllSync(100)
     }
 
@@ -211,9 +270,29 @@ abstract class AppDatabase : RoomDatabase() {
         _recentFlow.value = list
     }
 
+    suspend fun healHistoryPosters(doubanPosterByKey: Map<String, String>) = withContext(Dispatchers.IO) {
+        if (doubanPosterByKey.isEmpty()) return@withContext
+        val dao = watchHistoryDao()
+        val recent = dao.getRecentSync(40)
+        var changed = false
+        for (h in recent) {
+            if (h.pic.contains("doubanio.com", ignoreCase = true)) continue
+            val better = doubanPosterByKey[h.canonicalKey] ?: continue
+            if (better.startsWith("http", ignoreCase = true) && better != h.pic) {
+                dao.upsertSync(h.copy(pic = better))
+                changed = true
+            }
+        }
+        if (changed) {
+            val refreshed = dao.getRecentSync(60)
+            syncWatchedKeys(refreshed)
+            _recentFlow.value = refreshed
+        }
+    }
+
     suspend fun clearAllHistory() = withContext(Dispatchers.IO) {
         watchHistoryDao().clearAllSync()
-        watchedKeys.clear()
+        watchedKeys = emptySet()
         _recentFlow.value = emptyList()
     }
 

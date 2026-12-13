@@ -8,7 +8,11 @@ import org.json.JSONObject
 data class WorkPlayPrefs(
     val skipIntroSec: Int = 0,
     val skipOutroSec: Int = 0,
-    val speed: Float = 1.0f
+    val speed: Float = 1.0f,
+    val preferredAudioLang: String = "",
+    val preferredTextLang: String = "",
+    val subtitlesDisabled: Boolean = false,
+    val danmakuOffsetMs: Long = 0L
 )
 
 enum class DecoderMode(val key: String, val label: String) {
@@ -38,6 +42,60 @@ enum class AspectMode(val key: String, val label: String) {
         FILL -> RATIO_16_9
         RATIO_16_9 -> RATIO_4_3
         RATIO_4_3 -> FIT
+    }
+}
+
+enum class TvFontSize(val key: String, val label: String, val scale: Float) {
+    STANDARD("standard", "标准", 1.0f),
+    LARGE("large", "大号（适合远距观影）", 1.12f),
+    XLARGE("xlarge", "特大号（长辈模式）", 1.24f);
+
+    fun next(): TvFontSize = when (this) {
+        STANDARD -> LARGE
+        LARGE -> XLARGE
+        XLARGE -> STANDARD
+    }
+
+    companion object {
+        fun fromKey(key: String?): TvFontSize = values().firstOrNull { it.key == key } ?: STANDARD
+    }
+}
+
+enum class DohProvider(val key: String, val label: String, val endpointUrl: String) {
+    OFF("off", "关闭（系统 DNS）", ""),
+    ALIDNS("alidns", "阿里加密 DNS (AliDNS)", "https://dns.alidns.com/resolve"),
+    DNSPOD("dnspod", "腾讯加密 DNS (DNSPod)", "https://doh.pub/resolve"),
+    CLOUDFLARE("cloudflare", "Cloudflare 加密 DNS", "https://cloudflare-dns.com/dns-query");
+
+    fun next(): DohProvider = values()[(ordinal + 1) % values().size]
+
+    companion object {
+        fun fromKey(key: String?): DohProvider = values().firstOrNull { it.key == key } ?: OFF
+    }
+}
+
+enum class AudioBoostLevel(val key: String, val label: String, val gainMillibels: Int) {
+    OFF("off", "关闭（原声）", 0),
+    SOFT("soft", "人声轻增 (+4dB)", 400),
+    CINEMA("cinema", "影院增强 (+8dB)", 800),
+    STRONG("strong", "强力增音 (+12dB)", 1200);
+
+    fun next(): AudioBoostLevel = values()[(ordinal + 1) % values().size]
+
+    companion object {
+        fun fromKey(key: String?): AudioBoostLevel = values().firstOrNull { it.key == key } ?: OFF
+    }
+}
+
+enum class SubtitleStylePreset(val key: String, val label: String) {
+    CINEMA_OUTLINE("outline", "影院白字描边"),
+    SOFT_BOX("soft_box", "柔黑半透底"),
+    HIGH_CONTRAST("amber_box", "暖黄高对比");
+
+    fun next(): SubtitleStylePreset = values()[(ordinal + 1) % values().size]
+
+    companion object {
+        fun fromKey(key: String?): SubtitleStylePreset = values().firstOrNull { it.key == key } ?: CINEMA_OUTLINE
     }
 }
 
@@ -110,6 +168,14 @@ class AppSettings(context: Context) {
         get() = prefs.getInt("danmaku_max_lines", 5).coerceIn(2, 10)
         set(value) = prefs.edit().putInt("danmaku_max_lines", value.coerceIn(2, 10)).apply()
 
+    var danmakuFilterSpam: Boolean
+        get() = prefs.getBoolean("danmaku_filter_spam", true)
+        set(value) = prefs.edit().putBoolean("danmaku_filter_spam", value).apply()
+
+    var danmakuAreaHalf: Boolean
+        get() = prefs.getBoolean("danmaku_area_half", true)
+        set(value) = prefs.edit().putBoolean("danmaku_area_half", value).apply()
+
     var subtitleSizeSp: Float
         get() = prefs.getFloat("subtitle_size_sp", 22f).coerceIn(16f, 34f)
         set(value) = prefs.edit().putFloat("subtitle_size_sp", value.coerceIn(16f, 34f)).apply()
@@ -117,6 +183,73 @@ class AppSettings(context: Context) {
     var subtitleBottomFraction: Float
         get() = prefs.getFloat("subtitle_bottom_frac", 0.08f).coerceIn(0.04f, 0.20f)
         set(value) = prefs.edit().putFloat("subtitle_bottom_frac", value.coerceIn(0.04f, 0.20f)).apply()
+
+    var subtitleOffsetMs: Long
+        get() = prefs.getLong("subtitle_offset_ms", 0L).coerceIn(-10_000L, 10_000L)
+        set(value) = prefs.edit().putLong("subtitle_offset_ms", value.coerceIn(-10_000L, 10_000L)).apply()
+
+    var tvFontSize: TvFontSize
+        get() = TvFontSize.fromKey(prefs.getString("tv_font_size", TvFontSize.STANDARD.key))
+        set(value) = prefs.edit().putString("tv_font_size", value.key).apply()
+
+    var dohProvider: DohProvider
+        get() = DohProvider.fromKey(prefs.getString("doh_provider", DohProvider.OFF.key))
+        set(value) = prefs.edit().putString("doh_provider", value.key).apply()
+
+    var audioBoostLevel: AudioBoostLevel
+        get() = AudioBoostLevel.fromKey(prefs.getString("audio_boost_level", AudioBoostLevel.OFF.key))
+        set(value) = prefs.edit().putString("audio_boost_level", value.key).apply()
+
+    var autoFrameRateEnabled: Boolean
+        get() = prefs.getBoolean("auto_frame_rate_enabled", false)
+        set(value) = prefs.edit().putBoolean("auto_frame_rate_enabled", value).apply()
+
+    var nightModeEnabled: Boolean
+        get() = prefs.getBoolean("night_mode_enabled", false)
+        set(value) = prefs.edit().putBoolean("night_mode_enabled", value).apply()
+
+    var tunnelingEnabled: Boolean
+        get() = prefs.getBoolean("tunneling_enabled", false)
+        set(value) = prefs.edit().putBoolean("tunneling_enabled", value).apply()
+
+    var audioDelayMs: Int
+        get() = prefs.getInt("audio_delay_ms", 0).coerceIn(-250, 600)
+        set(value) = prefs.edit().putInt("audio_delay_ms", value.coerceIn(-250, 600)).apply()
+
+    var subtitleStyle: SubtitleStylePreset
+        get() = SubtitleStylePreset.fromKey(prefs.getString("subtitle_style", SubtitleStylePreset.CINEMA_OUTLINE.key))
+        set(value) = prefs.edit().putString("subtitle_style", value.key).apply()
+
+    var customDanmuApiUrl: String
+        get() = prefs.getString("custom_danmu_api_url", "").orEmpty().trim()
+        set(value) = prefs.edit().putString("custom_danmu_api_url", value.trim().trimEnd('/')).apply()
+
+    var familySafeMode: Boolean
+        get() = prefs.getBoolean("family_safe_mode", false)
+        set(value) {
+            prefs.edit().putBoolean("family_safe_mode", value).apply()
+            com.glint.tv.core.config.PanFilter.familySafeMode = value
+        }
+
+    var introSkipApiEnabled: Boolean
+        get() = prefs.getBoolean("intro_skip_api_enabled", true)
+        set(value) = prefs.edit().putBoolean("intro_skip_api_enabled", value).apply()
+
+    var webDavUrl: String
+        get() = prefs.getString("webdav_url", "").orEmpty().trim()
+        set(value) = prefs.edit().putString("webdav_url", value.trim()).apply()
+
+    var webDavUser: String
+        get() = prefs.getString("webdav_user", "").orEmpty().trim()
+        set(value) = prefs.edit().putString("webdav_user", value.trim()).apply()
+
+    var webDavPass: String
+        get() = prefs.getString("webdav_pass", "").orEmpty()
+        set(value) = prefs.edit().putString("webdav_pass", value).apply()
+
+    var webDavLastSyncAt: Long
+        get() = prefs.getLong("webdav_last_sync_at", 0L)
+        set(value) = prefs.edit().putLong("webdav_last_sync_at", value).apply()
 
     fun exportToJson(): JSONObject = JSONObject().apply {
         put("decoder_mode", decoderMode.key)
@@ -131,8 +264,22 @@ class AppSettings(context: Context) {
         put("danmaku_alpha_pct", danmakuAlphaPct)
         put("danmaku_scale", danmakuScale.toDouble())
         put("danmaku_max_lines", danmakuMaxLines)
+        put("danmaku_filter_spam", danmakuFilterSpam)
+        put("danmaku_area_half", danmakuAreaHalf)
         put("subtitle_size_sp", subtitleSizeSp.toDouble())
         put("subtitle_bottom_frac", subtitleBottomFraction.toDouble())
+        put("subtitle_offset_ms", subtitleOffsetMs)
+        put("tv_font_size", tvFontSize.key)
+        put("doh_provider", dohProvider.key)
+        put("audio_boost_level", audioBoostLevel.key)
+        put("auto_frame_rate_enabled", autoFrameRateEnabled)
+        put("night_mode_enabled", nightModeEnabled)
+        put("tunneling_enabled", tunnelingEnabled)
+        put("audio_delay_ms", audioDelayMs)
+        put("subtitle_style", subtitleStyle.key)
+        put("custom_danmu_api_url", customDanmuApiUrl)
+        put("family_safe_mode", familySafeMode)
+        put("intro_skip_api_enabled", introSkipApiEnabled)
         prefs.getString("work_play_prefs_v1", null)?.let { put("work_play_prefs_v1", it) }
         prefs.getString("search_history", null)?.let { put("search_history", it) }
     }
@@ -155,8 +302,22 @@ class AppSettings(context: Context) {
         if (obj.has("danmaku_alpha_pct")) danmakuAlphaPct = obj.optInt("danmaku_alpha_pct", 80)
         if (obj.has("danmaku_scale")) danmakuScale = obj.optDouble("danmaku_scale", 1.0).toFloat()
         if (obj.has("danmaku_max_lines")) danmakuMaxLines = obj.optInt("danmaku_max_lines", 5)
+        if (obj.has("danmaku_filter_spam")) danmakuFilterSpam = obj.optBoolean("danmaku_filter_spam", true)
+        if (obj.has("danmaku_area_half")) danmakuAreaHalf = obj.optBoolean("danmaku_area_half", true)
         if (obj.has("subtitle_size_sp")) subtitleSizeSp = obj.optDouble("subtitle_size_sp", 22.0).toFloat()
         if (obj.has("subtitle_bottom_frac")) subtitleBottomFraction = obj.optDouble("subtitle_bottom_frac", 0.08).toFloat()
+        if (obj.has("subtitle_offset_ms")) subtitleOffsetMs = obj.optLong("subtitle_offset_ms", 0L)
+        obj.optString("tv_font_size").takeIf { it.isNotBlank() }?.let { tvFontSize = TvFontSize.fromKey(it) }
+        obj.optString("doh_provider").takeIf { it.isNotBlank() }?.let { dohProvider = DohProvider.fromKey(it) }
+        obj.optString("audio_boost_level").takeIf { it.isNotBlank() }?.let { audioBoostLevel = AudioBoostLevel.fromKey(it) }
+        if (obj.has("auto_frame_rate_enabled")) autoFrameRateEnabled = obj.optBoolean("auto_frame_rate_enabled", false)
+        if (obj.has("night_mode_enabled")) nightModeEnabled = obj.optBoolean("night_mode_enabled", false)
+        if (obj.has("tunneling_enabled")) tunnelingEnabled = obj.optBoolean("tunneling_enabled", false)
+        if (obj.has("audio_delay_ms")) audioDelayMs = obj.optInt("audio_delay_ms", 0)
+        obj.optString("subtitle_style").takeIf { it.isNotBlank() }?.let { subtitleStyle = SubtitleStylePreset.fromKey(it) }
+        if (obj.has("custom_danmu_api_url")) customDanmuApiUrl = obj.optString("custom_danmu_api_url", "")
+        if (obj.has("family_safe_mode")) familySafeMode = obj.optBoolean("family_safe_mode", false)
+        if (obj.has("intro_skip_api_enabled")) introSkipApiEnabled = obj.optBoolean("intro_skip_api_enabled", true)
         obj.optString("work_play_prefs_v1").takeIf { it.startsWith("{") }?.let {
             prefs.edit().putString("work_play_prefs_v1", it).apply()
         }
@@ -174,7 +335,11 @@ class AppSettings(context: Context) {
             WorkPlayPrefs(
                 skipIntroSec = o.optInt("intro", skipIntroSec).coerceIn(0, 300),
                 skipOutroSec = o.optInt("outro", skipOutroSec).coerceIn(0, 300),
-                speed = o.optDouble("speed", defaultSpeed.toDouble()).toFloat().coerceIn(0.5f, 2.5f)
+                speed = o.optDouble("speed", defaultSpeed.toDouble()).toFloat().coerceIn(0.5f, 2.5f),
+                preferredAudioLang = o.optString("audio_lang", ""),
+                preferredTextLang = o.optString("text_lang", ""),
+                subtitlesDisabled = o.optBoolean("sub_disabled", false),
+                danmakuOffsetMs = o.optLong("dm_offset_ms", 0L).coerceIn(-60_000L, 60_000L)
             )
         } catch (_: Throwable) {
             WorkPlayPrefs(skipIntroSec, skipOutroSec, defaultSpeed)
@@ -190,6 +355,10 @@ class AppSettings(context: Context) {
                 put("intro", workPrefs.skipIntroSec.coerceIn(0, 300))
                 put("outro", workPrefs.skipOutroSec.coerceIn(0, 300))
                 put("speed", workPrefs.speed.toDouble())
+                put("audio_lang", workPrefs.preferredAudioLang)
+                put("text_lang", workPrefs.preferredTextLang)
+                put("sub_disabled", workPrefs.subtitlesDisabled)
+                put("dm_offset_ms", workPrefs.danmakuOffsetMs.coerceIn(-60_000L, 60_000L))
                 put("ts", System.currentTimeMillis())
             })
             // Cap to 120 most recent works
@@ -224,6 +393,15 @@ class AppSettings(context: Context) {
         val trimmed = list.take(16)
         val arr = JSONArray()
         trimmed.forEach { arr.put(it) }
+        prefs.edit().putString("search_history", arr.toString()).apply()
+    }
+
+    fun removeSearchHistory(query: String) {
+        val clean = query.trim()
+        if (clean.isEmpty()) return
+        val list = getSearchHistory().filterNot { it.equals(clean, ignoreCase = true) }
+        val arr = JSONArray()
+        list.forEach { arr.put(it) }
         prefs.edit().putString("search_history", arr.toString()).apply()
     }
 

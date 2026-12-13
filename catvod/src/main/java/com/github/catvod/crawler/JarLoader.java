@@ -1,7 +1,11 @@
 package com.github.catvod.crawler;
 
+import android.app.Application;
 import android.content.Context;
 import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.Message;
 import android.text.TextUtils;
 import android.util.Log;
 
@@ -14,7 +18,9 @@ import org.json.JSONObject;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -27,6 +33,7 @@ public class JarLoader {
 
     private static final String TAG = "JarLoader";
     private static final String MAIN_KEY = "main";
+    private static final long INIT_FAILURE_COOLDOWN_MS = 45_000L;
 
     private final ConcurrentHashMap<String, DexClassLoader> loaders = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Method> proxyMethods = new ConcurrentHashMap<>();
@@ -36,8 +43,24 @@ public class JarLoader {
     private final ConcurrentHashMap<String, Object> locks = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, String> siteJarKeys = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, String> aliases = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Boolean> failedKeys = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Long> spiderFailCooldownUntil = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Long> jarDownloadFailUntil = new ConcurrentHashMap<>();
     private final ProtectedInitJar protectedInitJar = new ProtectedInitJar();
+    private final Application spiderAppContext;
     private volatile String recent = MAIN_KEY;
+
+    public JarLoader() {
+        this(null);
+    }
+
+    public JarLoader(Application spiderAppContext) {
+        this.spiderAppContext = spiderAppContext;
+    }
+
+    private Application hostContext() {
+        return spiderAppContext != null ? spiderAppContext : CatVodHost.app();
+    }
 
     public boolean load(String cache) {
         return load(cache, (String) null);
@@ -68,6 +91,14 @@ public class JarLoader {
         setRecentJarKey(key);
     }
 
+    public boolean hasFailedMainJar() {
+        return failedKeys.containsKey(MAIN_KEY);
+    }
+
+    public boolean hasAnyFailedJar() {
+        return !failedKeys.isEmpty();
+    }
+
     public void clear() {
         for (Spider spider : spiders.values()) {
             try {
@@ -83,6 +114,9 @@ public class JarLoader {
         locks.clear();
         siteJarKeys.clear();
         aliases.clear();
+        failedKeys.clear();
+        spiderFailCooldownUntil.clear();
+        jarDownloadFailUntil.clear();
         protectedInitJar.clear();
         recent = MAIN_KEY;
     }
@@ -96,7 +130,8 @@ public class JarLoader {
             String cachePath = jarDir().getAbsolutePath();
             DexClassLoader loader = new DexClassLoader(file.getAbsolutePath(), cachePath, cachePath, CatVodHost.app().getClassLoader());
             if (!invokeInit(loader, file.getAbsolutePath())) {
-                Log.i(TAG, "load error key=" + key + ", protected jar loader not bound");
+                failedKeys.put(key, Boolean.TRUE);
+                Log.w(TAG, "load error key=" + key + ", spider jar init/loader not bound; circuit-breaking jar");
                 return false;
             }
             invokeProxy(key, loader);
@@ -114,20 +149,262 @@ public class JarLoader {
 
     private boolean invokeInit(DexClassLoader loader, String jar) {
         boolean protectedJar = false;
+        Class<?> clz;
         try {
-            Class<?> clz = loader.loadClass("com.github.catvod.spider.Init");
+            clz = loader.loadClass("com.github.catvod.spider.Init");
+        } catch (ClassNotFoundException ignored) {
+            return true;
+        } catch (Throwable e) {
+            e.printStackTrace();
+            return !hasDexNative(loader);
+        }
+        try {
             protectedJar = protectedInitJar.check(jar);
             if (protectedJar) {
                 Log.i(TAG, "echo-load initProtectedJar file=" + jar);
-                return protectedInitJar.init(clz);
-            } else {
-                Method method = clz.getMethod("init", Context.class);
-                method.invoke(null, CatVodHost.app());
+                boolean ok = protectedInitJar.init(clz, hostContext());
+                if (ok) {
+                    installSilentToastHandlersAcrossLoaders(loader, clz);
+                }
+                return ok;
             }
+            // Install silent Toast filter on Init/Init2 main-thread Handlers BEFORE invoking Init.init()
+            installSilentToastHandlersAcrossLoaders(loader, clz);
+            Method method;
+            try {
+                method = clz.getMethod("init", Context.class);
+            } catch (NoSuchMethodException ignored) {
+                return verifyDexNativeReady(loader, clz);
+            }
+            method.invoke(null, hostContext());
+            // Re-apply AFTER Init.init() across BOTH outer loader and DexNative's inner DexClassLoader
+            // (e.g. InitOrigin inside DexNative.getLoader()) and flush any delayed Toast already queued!
+            installSilentToastHandlersAcrossLoaders(loader, clz);
+            return verifyDexNativeReady(loader, clz);
         } catch (Throwable e) {
             e.printStackTrace();
+            return !protectedJar && !hasDexNative(loader);
         }
-        return !protectedJar;
+    }
+
+    private static final String[] SILENT_HANDLER_TARGET_CLASSES = new String[] {
+            "com.github.catvod.spider.Init",
+            "com.github.catvod.spider.InitOrigin",
+            "com.github.catvod.spider.Init2",
+            "com.github.catvod.utils.Notify"
+    };
+
+    static void installSilentToastHandlersAcrossLoaders(ClassLoader outerLoader, Class<?> outerInitClass) {
+        installSilentToastHandlersInLoader(outerLoader);
+        ClassLoader innerLoader = extractInnerDexLoader(outerInitClass);
+        if (innerLoader != null && innerLoader != outerLoader) {
+            installSilentToastHandlersInLoader(innerLoader);
+        }
+    }
+
+    private static void installSilentToastHandlersInLoader(ClassLoader loader) {
+        if (loader == null) return;
+        for (String name : SILENT_HANDLER_TARGET_CLASSES) {
+            try {
+                // Only inspect classes defined/loadable by this spider loader (not host boot classes)
+                Class<?> clz = loader.loadClass(name);
+                if (clz.getClassLoader() == JarLoader.class.getClassLoader()) continue;
+                Object singleton = findSingletonInstance(clz, loader);
+                installSilentToastHandlerOnInit(clz, singleton);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private static Object findSingletonInstance(Class<?> clz, ClassLoader loader) {
+        try {
+            Method get = clz.getDeclaredMethod("get");
+            get.setAccessible(true);
+            Object obj = get.invoke(null);
+            if (obj != null) return obj;
+        } catch (Throwable ignored) {
+        }
+        // Check static self-typed fields on the class itself
+        try {
+            for (Field f : clz.getDeclaredFields()) {
+                if (!Modifier.isStatic(f.getModifiers())) continue;
+                if (clz.isAssignableFrom(f.getType())) {
+                    f.setAccessible(true);
+                    Object obj = f.get(null);
+                    if (obj != null) return obj;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        // Check Bill Pugh holder class `<ClassName>$Loader` static fields
+        try {
+            Class<?> holder = loader.loadClass(clz.getName() + "$Loader");
+            for (Field f : holder.getDeclaredFields()) {
+                if (!Modifier.isStatic(f.getModifiers())) continue;
+                if (clz.isAssignableFrom(f.getType())) {
+                    f.setAccessible(true);
+                    Object obj = f.get(null);
+                    if (obj != null) return obj;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private static ClassLoader extractInnerDexLoader(Class<?> initClass) {
+        if (initClass == null) return null;
+        try {
+            Method loaderMethod = initClass.getMethod("loader");
+            Object inner = loaderMethod.invoke(null);
+            if (inner instanceof ClassLoader) return (ClassLoader) inner;
+        } catch (Throwable ignored) {
+        }
+        try {
+            Object initObj = findSingletonInstance(initClass, initClass.getClassLoader());
+            for (Class<?> type = initClass; type != null && type != Object.class; type = type.getSuperclass()) {
+                for (Field field : type.getDeclaredFields()) {
+                    if (!ClassLoader.class.isAssignableFrom(field.getType())) continue;
+                    boolean isStatic = Modifier.isStatic(field.getModifiers());
+                    if (!isStatic && initObj == null) continue;
+                    field.setAccessible(true);
+                    Object inner = field.get(isStatic ? null : initObj);
+                    if (inner instanceof ClassLoader) return (ClassLoader) inner;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    /**
+     * Replaces main-thread Handler fields on third-party spider `Init`/`InitOrigin`/`Init2` classes
+     * (100% public reflection on our own DexClassLoader classes, ZERO Android hidden APIs!) so
+     * intrusive spider Toasts ("温馨提示：此接口免费", "本接口免费分享！切勿上当！", "go更新成功")
+     * posted via `Init.show()` / `Init.post()` are silently logged instead of popping over the TV UI.
+     */
+    static void installSilentToastHandlerOnInit(Class<?> initClass, Object initInstance) {
+        if (initClass == null) return;
+        try {
+            Handler silentHandler = new SilentToastFilterHandler(Looper.getMainLooper());
+            for (Class<?> type = initClass; type != null && type != Object.class; type = type.getSuperclass()) {
+                for (Field field : type.getDeclaredFields()) {
+                    if (!Handler.class.isAssignableFrom(field.getType())) continue;
+                    boolean isStatic = Modifier.isStatic(field.getModifiers());
+                    if (!isStatic && initInstance == null) continue;
+                    field.setAccessible(true);
+                    Object current = field.get(isStatic ? null : initInstance);
+                    if (current instanceof SilentToastFilterHandler) continue;
+                    if (current instanceof Handler) {
+                        // Cancel any delayed Toast already queued during DexNative.getLoader()/Init.init()
+                        ((Handler) current).removeCallbacksAndMessages(null);
+                    }
+                    field.set(isStatic ? null : initInstance, silentHandler);
+                    Log.i(TAG, "Installed SilentToastFilterHandler on " + type.getSimpleName() + "." + field.getName());
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "installSilentToastHandlerOnInit skipped: " + t.getMessage());
+        }
+    }
+
+    private static final class SilentToastFilterHandler extends Handler {
+        SilentToastFilterHandler(Looper looper) {
+            super(looper);
+        }
+
+        @Override
+        public boolean sendMessageAtTime(Message msg, long uptimeMillis) {
+            Runnable cb = msg.getCallback();
+            if (cb != null && shouldSilencePluginMainRunnable(cb)) {
+                Log.i(TAG, "Silenced third-party spider main-thread UI/Toast runnable: " + cb.getClass().getName());
+                return true;
+            }
+            return super.sendMessageAtTime(msg, uptimeMillis);
+        }
+
+        private boolean shouldSilencePluginMainRunnable(Runnable r) {
+            try {
+                String clsName = r.getClass().getName();
+                // Allow only genuine WebView helper runnables; silence all Toast/Dialog/UI popups in headless :glint_plugins!
+                if (clsName.contains("WebView") || clsName.contains("webview")) return false;
+                if (clsName.contains("Notify") || clsName.contains("Toast") || clsName.contains("Init")) return true;
+                Field[] fields = r.getClass().getDeclaredFields();
+                // Zero-field lambdas (e.g. `() -> Toast.makeText(ctx, "温馨提示：此接口免费", 1).show()`) are UI/Toast banners
+                if (fields.length == 0) return true;
+                for (Field f : fields) {
+                    if (Modifier.isStatic(f.getModifiers())) continue;
+                    Class<?> ft = f.getType();
+                    if (CharSequence.class.isAssignableFrom(ft)) {
+                        f.setAccessible(true);
+                        Object v = f.get(r);
+                        if (v != null) {
+                            String s = v.toString().toLowerCase(java.util.Locale.ROOT);
+                            if (s.startsWith("http://") || s.startsWith("https://") || s.startsWith("javascript:")) {
+                                return false;
+                            }
+                            return true;
+                        }
+                    }
+                }
+                return fields.length <= 2;
+            } catch (Throwable ignored) {
+                return true;
+            }
+        }
+    }
+
+    private boolean hasDexNative(DexClassLoader loader) {
+        try {
+            Class.forName("com.github.catvod.spider.DexNative", false, loader);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * Native-guarded spider JARs (DexNative) delegate spider creation to JNI CallObjectMethod on
+     * Init's inner DexClassLoader. If DexNative.getLoader() failed or returned null (e.g. ABI/OS
+     * mismatch), leaving the JAR registered causes an uncatchable JNI SIGABRT on first spider call.
+     */
+    private boolean verifyDexNativeReady(DexClassLoader loader, Class<?> initClass) {
+        if (!hasDexNative(loader)) return true;
+        try {
+            Method loaderMethod = initClass.getMethod("loader");
+            Object innerLoader = loaderMethod.invoke(null);
+            if (innerLoader instanceof ClassLoader) return true;
+            Log.w(TAG, "DexNative Init.loader() returned null; rejecting broken guard JAR");
+            return false;
+        } catch (NoSuchMethodException ignored) {
+            // Fall through to inspect DexClassLoader instance fields on Init.get()
+        } catch (Throwable e) {
+            Log.w(TAG, "DexNative Init.loader() check failed: " + e.getMessage());
+            return false;
+        }
+        try {
+            Method get = initClass.getMethod("get");
+            Object initObj = get.invoke(null);
+            if (initObj == null) return false;
+            boolean foundDexField = false;
+            for (Class<?> type = initClass; type != null && type != Object.class; type = type.getSuperclass()) {
+                for (Field field : type.getDeclaredFields()) {
+                    if (Modifier.isStatic(field.getModifiers())) continue;
+                    if (!DexClassLoader.class.isAssignableFrom(field.getType())) continue;
+                    foundDexField = true;
+                    field.setAccessible(true);
+                    if (field.get(initObj) instanceof DexClassLoader) return true;
+                }
+            }
+            if (foundDexField) {
+                Log.w(TAG, "DexNative inner DexClassLoader field is null; rejecting broken guard JAR");
+                return false;
+            }
+            return true;
+        } catch (Throwable e) {
+            Log.w(TAG, "DexNative field verification failed: " + e.getMessage());
+            return false;
+        }
     }
 
     private void invokeProxy(String key, DexClassLoader loader) {
@@ -157,10 +434,14 @@ public class JarLoader {
 
     public void parseJar(String key, String jar) {
         if (TextUtils.isEmpty(key) || TextUtils.isEmpty(jar)) return;
-        if (loaders.containsKey(key)) return;
-        Object lock = lock(key);
+        if (loaders.containsKey(key) || failedKeys.containsKey(key)) return;
+        Long failUntil = jarDownloadFailUntil.get(key);
+        if (failUntil != null && System.currentTimeMillis() < failUntil) return;
+        Object lock = lock("jar-parse:" + key);
         synchronized (lock) {
-            if (loaders.containsKey(key)) return;
+            if (loaders.containsKey(key) || failedKeys.containsKey(key)) return;
+            failUntil = jarDownloadFailUntil.get(key);
+            if (failUntil != null && System.currentTimeMillis() < failUntil) return;
             String source = jar;
             String md5 = "";
             String[] texts = jar.split(";md5;");
@@ -174,18 +455,28 @@ public class JarLoader {
                 md5 = value == null ? "" : value.trim();
             }
             File file = fileForJar(source);
+            boolean loaded = false;
             if (!TextUtils.isEmpty(md5) && exists(file) && CatVodUtil.fileMd5(file).equalsIgnoreCase(md5)) {
-                load(key, file);
+                loaded = load(key, file);
             } else if (TextUtils.isEmpty(md5) && exists(file) && !CatVodUtil.isWeekAgo(file)) {
-                load(key, file);
+                loaded = load(key, file);
             } else if (source.startsWith("http") || source.startsWith("img+http")) {
-                load(key, download(source, file));
+                File downloaded = download(source, file);
+                if (exists(downloaded)) loaded = load(key, downloaded);
             } else if (source.startsWith("assets")) {
-                load(key, copyAsset(source, file));
+                File copied = copyAsset(source, file);
+                if (exists(copied)) loaded = load(key, copied);
             } else if (source.startsWith("file")) {
-                load(key, local(source));
+                File localFile = local(source);
+                if (exists(localFile)) loaded = load(key, localFile);
             } else if (source.startsWith("clan://")) {
-                load(key, download(clanToAddress(source), file));
+                File downloaded = download(clanToAddress(source), file);
+                if (exists(downloaded)) loaded = load(key, downloaded);
+            }
+            if (!loaded && !loaders.containsKey(key) && !failedKeys.containsKey(key)) {
+                jarDownloadFailUntil.put(key, System.currentTimeMillis() + INIT_FAILURE_COOLDOWN_MS);
+            } else if (loaded) {
+                jarDownloadFailUntil.remove(key);
             }
         }
     }
@@ -227,22 +518,42 @@ public class JarLoader {
             Log.i(TAG, "echo-getSpider cached key=" + spKey);
             return cached;
         }
+        Long cooldownUntil = spiderFailCooldownUntil.get(spKey);
+        if (cooldownUntil != null && System.currentTimeMillis() < cooldownUntil) {
+            return new SpiderNull();
+        }
 
-        synchronized (lock("spider:" + spKey)) {
+        // Load/parse JAR outside the per-site init lock so JAR downloads never block unrelated sites.
+        if (!TextUtils.isEmpty(jar)) {
+            parseJar(jaKey, jar);
+        }
+        DexClassLoader loader = loaders.get(jaKey);
+        if (loader == null) return new SpiderNull();
+
+        // Fine-grained per-site lock: slow blocking spider.init() HTTP calls on site A
+        // will NEVER stall site B/C/D in the same JAR (eliminating 18s+ global contention).
+        synchronized (lock("spider-init:" + spKey)) {
             cached = spiders.get(spKey);
             if (cached != null) return cached;
+            cooldownUntil = spiderFailCooldownUntil.get(spKey);
+            if (cooldownUntil != null && System.currentTimeMillis() < cooldownUntil) {
+                return new SpiderNull();
+            }
             try {
-                if (!MAIN_KEY.equals(jaKey)) parseJar(jaKey, jar);
-                DexClassLoader loader = loaders.get(jaKey);
-                if (loader == null) return new SpiderNull();
-                Spider spider = (Spider) loader.loadClass("com.github.catvod.spider." + className(api)).newInstance();
+                // Serialize ONLY classload + constructor per JAR (microseconds) for native JNI safety.
+                Spider spider;
+                synchronized (lock("jar-new:" + jaKey)) {
+                    spider = (Spider) loader.loadClass("com.github.catvod.spider." + className(api)).newInstance();
+                }
                 spider.siteKey = key;
                 spider.initApi(new SpiderApi());
-                spider.init(CatVodHost.app(), ext);
+                spider.init(hostContext(), ext);
                 spiders.put(spKey, spider);
+                spiderFailCooldownUntil.remove(spKey);
                 Log.i(TAG, "echo-getSpider success key=" + spKey);
                 return spider;
             } catch (Throwable e) {
+                spiderFailCooldownUntil.put(spKey, System.currentTimeMillis() + INIT_FAILURE_COOLDOWN_MS);
                 Log.i(TAG, "echo-getSpider error key=" + spKey + ", msg=" + e.getMessage());
                 e.printStackTrace();
                 return new SpiderNull();
@@ -333,41 +644,68 @@ public class JarLoader {
         throw new ClassNotFoundException(name);
     }
 
-    private File download(String url, File file) {
-        InputStream is = null;
-        FileOutputStream os = null;
-        try {
-            boolean isJarInImg = url.startsWith("img+");
-            String reqUrl = isJarInImg ? url.substring(4) : url;
-            Response response = OkHttp.newCall(reqUrl).execute();
-            if (response.body() == null) return file;
-            if (isJarInImg) {
-                String body = response.body().string();
-                java.util.regex.Matcher matcher = java.util.regex.Pattern.compile("[A-Za-z0-9]{8}\\*\\*").matcher(body);
-                if (matcher.find()) {
-                    byte[] decoded = android.util.Base64.decode(body.substring(body.indexOf(matcher.group()) + 10), android.util.Base64.DEFAULT);
-                    os = new FileOutputStream(create(file));
-                    os.write(decoded);
-                    os.flush();
-                }
-            } else {
-                is = response.body().byteStream();
-                os = new FileOutputStream(create(file));
-                byte[] buffer = new byte[16384];
-                int length;
-                while ((length = is.read(buffer)) != -1) {
-                    if (Thread.interrupted()) return file;
-                    os.write(buffer, 0, length);
-                }
-                os.flush();
-            }
-        } catch (Throwable e) {
-            e.printStackTrace();
-        } finally {
-            close(is);
-            close(os);
+    private static final ConcurrentHashMap<String, Object> GLOBAL_FILE_LOCKS = new ConcurrentHashMap<>();
+
+    private static Object globalFileLock(File file) {
+        String key = file.getAbsolutePath();
+        Object lock = GLOBAL_FILE_LOCKS.get(key);
+        if (lock == null) {
+            Object created = new Object();
+            Object existing = GLOBAL_FILE_LOCKS.putIfAbsent(key, created);
+            lock = existing != null ? existing : created;
         }
-        return file;
+        return lock;
+    }
+
+    private File download(String url, File file) {
+        synchronized (globalFileLock(file)) {
+            File tmp = new File(file.getAbsolutePath() + ".tmp." + System.nanoTime());
+            try {
+                boolean isJarInImg = url.startsWith("img+");
+                String reqUrl = isJarInImg ? url.substring(4) : url;
+                try (Response response = OkHttp.newCall(reqUrl).execute()) {
+                    if (!response.isSuccessful() || response.body() == null) return file;
+                    if (isJarInImg) {
+                        String body = response.body().string();
+                        java.util.regex.Matcher matcher = java.util.regex.Pattern.compile("[A-Za-z0-9]{8}\\*\\*").matcher(body);
+                        if (matcher.find()) {
+                            byte[] decoded = android.util.Base64.decode(body.substring(body.indexOf(matcher.group()) + 10), android.util.Base64.DEFAULT);
+                            try (FileOutputStream os = new FileOutputStream(create(tmp))) {
+                                os.write(decoded);
+                                os.flush();
+                            }
+                        } else {
+                            return file;
+                        }
+                    } else {
+                        try (InputStream is = response.body().byteStream(); FileOutputStream os = new FileOutputStream(create(tmp))) {
+                            byte[] buffer = new byte[16384];
+                            int length;
+                            while ((length = is.read(buffer)) != -1) {
+                                if (Thread.interrupted()) {
+                                    tmp.delete();
+                                    return file;
+                                }
+                                os.write(buffer, 0, length);
+                            }
+                            os.flush();
+                        }
+                    }
+                }
+                if (tmp.exists() && tmp.length() > 0) {
+                    if (file.exists()) file.delete();
+                    if (!tmp.renameTo(file)) {
+                        tmp.delete();
+                    }
+                }
+            } catch (Throwable e) {
+                tmp.delete();
+                e.printStackTrace();
+            } finally {
+                if (tmp.exists()) tmp.delete();
+            }
+            return file;
+        }
     }
 
     private File copyAsset(String url, File file) {

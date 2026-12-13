@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <!-- Silky right-edge dissolve so peeking swimlane cards melt into OLED black instead of hard-clipping -->
+    <gradient
+        android:angle="0"
+        android:startColor="#00050608"
+        android:centerColor="#A8050608"
+        android:endColor="#FA050608"
+        android:type="linear" />
+</shape>

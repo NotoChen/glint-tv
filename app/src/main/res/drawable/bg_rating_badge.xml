@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Whisper-Delicate Cinema Gold Rating Micro-Tag -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="rectangle">
-    <solid android:color="#B31C1507" />
-    <stroke android:width="0.75dp" android:color="#59FBBF24" />
-    <corners android:radius="7dp" />
+    <solid android:color="#9C050609" />
+    <corners android:radius="6dp" />
 </shape>

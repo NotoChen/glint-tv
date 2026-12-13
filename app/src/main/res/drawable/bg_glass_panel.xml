@@ -1,30 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 3-Layer Optical Liquid Glass Panel: top-left specular rim + diagonal translucent sheen over smoky glass -->
+<!-- Restrained Double-Bezel Smoked Obsidian Glass Panel -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Outer specular light rim (brighter top-left, softly fading bottom-right) -->
     <item>
         <shape android:shape="rectangle">
             <gradient
                 android:angle="315"
-                android:startColor="#52FFFFFF"
-                android:centerColor="#1EFFFFFF"
-                android:endColor="#0DFFFFFF"
+                android:startColor="#29FFFFFF"
+                android:centerColor="#12FFFFFF"
+                android:endColor="#08FFFFFF"
                 android:type="linear" />
             <corners android:radius="20dp" />
         </shape>
     </item>
-    <!-- Inner smoky translucent dark glass body -->
     <item
         android:bottom="1dp"
         android:left="1dp"
         android:right="1dp"
         android:top="1dp">
         <shape android:shape="rectangle">
-            <solid android:color="#8F0E131F" />
+            <solid android:color="#C40B0D13" />
             <corners android:radius="19dp" />
         </shape>
     </item>
-    <!-- Top-left subtle diagonal glass sheen -->
     <item
         android:bottom="1dp"
         android:left="1dp"
@@ -33,9 +30,9 @@
         <shape android:shape="rectangle">
             <gradient
                 android:angle="315"
-                android:startColor="#1EFFFFFF"
-                android:centerColor="#09FFFFFF"
-                android:endColor="#02FFFFFF"
+                android:startColor="#0EFFFFFF"
+                android:centerColor="#04FFFFFF"
+                android:endColor="#00FFFFFF"
                 android:type="linear" />
             <corners android:radius="19dp" />
         </shape>

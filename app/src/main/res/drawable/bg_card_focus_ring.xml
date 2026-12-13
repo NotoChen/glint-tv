@@ -1,24 +1,46 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Museum Double-Bezel Gallery Focus Frame: Soft Platinum Halo -> Pure White Frame -> Crisp Dark Matte Inset -->
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:state_focused="true">
-        <shape android:shape="rectangle">
-            <solid android:color="#00000000" />
-            <stroke android:width="2.5dp" android:color="#FFFFFF" />
-            <corners android:radius="15dp" />
-        </shape>
+        <layer-list>
+            <!-- Soft Diffused Outer Platinum Halo -->
+            <item>
+                <shape android:shape="rectangle">
+                    <solid android:color="#00000000" />
+                    <stroke android:width="4dp" android:color="#30FFFFFF" />
+                    <corners android:radius="17dp" />
+                </shape>
+            </item>
+            <!-- Pure Luminous White Outer Bezel -->
+            <item android:bottom="1dp" android:left="1dp" android:right="1dp" android:top="1dp">
+                <shape android:shape="rectangle">
+                    <solid android:color="#00000000" />
+                    <stroke android:width="2.2dp" android:color="#FFFFFF" />
+                    <corners android:radius="16dp" />
+                </shape>
+            </item>
+            <!-- Crisp Dark Matte Inner Separation Ring (keeps bright white posters razor-sharp inside white frame!) -->
+            <item android:bottom="3.2dp" android:left="3.2dp" android:right="3.2dp" android:top="3.2dp">
+                <shape android:shape="rectangle">
+                    <solid android:color="#00000000" />
+                    <stroke android:width="1.2dp" android:color="#CC050608" />
+                    <corners android:radius="14dp" />
+                </shape>
+            </item>
+        </layer-list>
     </item>
     <item android:state_hovered="true">
         <shape android:shape="rectangle">
             <solid android:color="#00000000" />
-            <stroke android:width="2dp" android:color="#99FFFFFF" />
-            <corners android:radius="15dp" />
+            <stroke android:width="1.5dp" android:color="#99FFFFFF" />
+            <corners android:radius="16dp" />
         </shape>
     </item>
     <item>
         <shape android:shape="rectangle">
             <solid android:color="#00000000" />
-            <stroke android:width="1dp" android:color="#18FFFFFF" />
-            <corners android:radius="15dp" />
+            <stroke android:width="0.75dp" android:color="#16FFFFFF" />
+            <corners android:radius="16dp" />
         </shape>
     </item>
 </selector>

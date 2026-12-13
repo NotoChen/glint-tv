@@ -59,6 +59,7 @@ public class JsSpider extends Spider {
     private final ExecutorService executor;
     private final Class<?> dex;
     private QuickJSContext ctx;
+    private Global globalObj;
     private JSObject jsObject;
     private final String key;
     private final String api;
@@ -71,7 +72,13 @@ public class JsSpider extends Spider {
         this.executor = Executors.newSingleThreadExecutor();
         this.api = api;
         this.dex = cls;
-        initializeJS();
+        try {
+            initializeJS();
+        } catch (Throwable t) {
+            if (globalObj != null) globalObj.destroy();
+            executor.shutdownNow();
+            throw (t instanceof Exception) ? (Exception) t : new RuntimeException(t);
+        }
     }
     public void cancelByTag() {
         Connect.cancelByTag("js_okhttp_tag");
@@ -277,6 +284,7 @@ public class JsSpider extends Spider {
     @Override
     public void destroy() {
         if (!destroyed.compareAndSet(false, true)) return;
+        if (globalObj != null) globalObj.destroy();
         try {
             executor.submit(() -> {
                 try {
@@ -410,7 +418,8 @@ public class JsSpider extends Spider {
             }
         });
 
-        bind(ctx.getGlobalObject(), new Global(executor));
+        globalObj = new Global(executor);
+        bind(ctx.getGlobalObject(), globalObj);
 
         JSObject local = createObject();
         set(ctx.getGlobalObject(), "local", local);

@@ -30,6 +30,7 @@ data class DoubanMeta(
     val cast: String = "",
     val intro: String = "",
     val aka: List<String> = emptyList(),
+    val remarks: String = "",
     val subjectId: String = "",
     val subjectType: String = "movie",
     val isUnreleased: Boolean = false,
@@ -87,17 +88,9 @@ object DoubanHotService {
                 val encoded = runCatching { URLEncoder.encode(cleanTitle, "UTF-8") }.getOrDefault(cleanTitle)
                 val url = "https://m.douban.com/rexxar/api/v2/search/subjects?q=$encoded&count=4"
                 try {
-                    val req = Request.Builder()
-                        .url(url)
-                        .header("User-Agent", MOBILE_UA)
-                        .header("Referer", "https://m.douban.com/search/")
-                        .header("Accept", "application/json")
-                        .build()
-                    OkHttp.client(5000L).newCall(req).execute().use { res ->
-                        if (!res.isSuccessful) return@use null
-                        val body = res.body?.string().orEmpty()
-                        parseSearchSubjectMeta(body, key)
-                    }
+                    val body = DoubanHttpClient.shared.getJson(url, "https://m.douban.com/search/", 5000L)
+                        ?: return@withPermit null
+                    parseSearchSubjectMeta(body, key)
                 } catch (e: Throwable) {
                     Log.w(TAG, "lookupMetadata failed ($cleanTitle): ${e.message}")
                     null
@@ -168,24 +161,26 @@ object DoubanHotService {
 
             val url = "https://m.douban.com/rexxar/api/v2/subject_collection/$collectionId/items?start=$start&count=$count"
             val parsedEntries = try {
-                val req = Request.Builder()
-                    .url(url)
-                    .header("User-Agent", MOBILE_UA)
-                    .header("Referer", referer)
-                    .header("Accept", "application/json")
-                    .build()
-                OkHttp.client(6500L).newCall(req).execute().use { res ->
-                    if (!res.isSuccessful) return@use emptyList()
-                    val body = res.body?.string().orEmpty()
-                    if (body.isBlank()) return@use emptyList()
-                    parseCollection(body, category, referer)
-                }
+                val body = DoubanHttpClient.shared.getJson(url, referer, 6500L).orEmpty()
+                if (body.isBlank()) emptyList() else parseCollection(body, category, referer)
             } catch (e: Throwable) {
                 Log.w(TAG, "fetchTrending failed ($collectionId start=$start): ${e.message}")
                 emptyList()
             }
 
-            if (parsedEntries.isEmpty()) return@withContext emptyList()
+            if (parsedEntries.isEmpty()) {
+                // Gracefully continue with current-year Douban recommend when collection ends (e.g. tv_animation > 28)
+                val curYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR).toString()
+                return@withContext fetchFilteredDiscover(
+                    category = category,
+                    area = "",
+                    genre = "",
+                    year = curYear,
+                    sort = "热门最新",
+                    start = start,
+                    count = count
+                )
+            }
 
             // Concurrently enrich top 12 trending works with exact Douban runtime/duration & release check (cached 7 days)
             val enrichSem = Semaphore(4)
@@ -230,6 +225,9 @@ object DoubanHotService {
                                     duration = enrichedWork.duration.ifBlank { existing?.duration.orEmpty() },
                                     director = enrichedWork.director,
                                     cast = enrichedWork.cast,
+                                    intro = existing?.intro.orEmpty(),
+                                    aka = existing?.aka.orEmpty(),
+                                    remarks = enrichedWork.remarks.ifBlank { existing?.remarks.orEmpty() },
                                     subjectId = entry.subjectId.ifBlank { existing?.subjectId.orEmpty() },
                                     subjectType = entry.subjectType.ifBlank { existing?.subjectType ?: if (category == StandardCategory.MOVIE) "movie" else "tv" }
                                 )
@@ -275,16 +273,10 @@ object DoubanHotService {
             val referer = "https://m.douban.com/$sType/subject/$sid/"
             val url = "https://m.douban.com/rexxar/api/v2/$sType/$sid/recommendations?for_mobile=1"
             val result = try {
-                val req = Request.Builder()
-                    .url(url)
-                    .header("User-Agent", MOBILE_UA)
-                    .header("Referer", referer)
-                    .header("Accept", "application/json")
-                    .build()
-                OkHttp.client(5500L).newCall(req).execute().use { res ->
-                    if (!res.isSuccessful) return@use emptyList()
-                    val body = res.body?.string().orEmpty().trim()
-                    if (!body.startsWith("[")) return@use emptyList()
+                val body = DoubanHttpClient.shared.getJson(url, referer, 5500L).orEmpty().trim()
+                if (!body.startsWith("[")) {
+                    emptyList()
+                } else {
                     val arr = org.json.JSONArray(body)
                     val rawRecs = ArrayList<Triple<CanonicalWork, String, String>>(arr.length())
                     for (i in 0 until arr.length().coerceAtMost(12)) {
@@ -355,21 +347,13 @@ object DoubanHotService {
             result
         }
 
-    private fun fetchSubjectDetailMeta(subjectId: String, subjectType: String): DoubanMeta? {
+    private suspend fun fetchSubjectDetailMeta(subjectId: String, subjectType: String): DoubanMeta? {
         val sType = if (subjectType == "tv") "tv" else "movie"
         val referer = "https://m.douban.com/$sType/subject/$subjectId/"
         val url = "https://m.douban.com/rexxar/api/v2/$sType/$subjectId?for_mobile=1"
         return try {
-            val req = Request.Builder()
-                .url(url)
-                .header("User-Agent", MOBILE_UA)
-                .header("Referer", referer)
-                .header("Accept", "application/json")
-                .build()
-            OkHttp.client(3200L).newCall(req).execute().use { res ->
-                if (!res.isSuccessful) return null
-                val body = res.body?.string().orEmpty()
-                val obj = JSONObject(body)
+            val body = DoubanHttpClient.shared.getJson(url, referer, 3500L) ?: return null
+            val obj = JSONObject(body)
                 val isReleased = obj.optBoolean("is_released", true)
                 val nullReason = obj.optString("null_rating_reason").trim()
                 val unreleased = !isReleased || nullReason.contains("尚未上映") || nullReason.contains("尚未播出")
@@ -388,6 +372,13 @@ object DoubanHotService {
                 jsonArrayToList(obj.optJSONArray("aka")).take(4).forEach { a ->
                     if (a.length >= 2 && a !in akaList) akaList.add(a)
                 }
+                val episodesInfo = obj.optString("episodes_info").trim()
+                val episodesCount = obj.optInt("episodes_count", 0)
+                val remarks = when {
+                    episodesInfo.isNotBlank() -> episodesInfo
+                    episodesCount > 1 -> "共${episodesCount}集"
+                    else -> ""
+                }
                 DoubanMeta(
                     rating = if (rating in 0.5f..10.0f) rating else 0f,
                     year = year,
@@ -398,11 +389,11 @@ object DoubanHotService {
                     cast = actors,
                     intro = intro,
                     aka = akaList,
+                    remarks = remarks,
                     subjectId = subjectId,
                     subjectType = sType,
                     isUnreleased = unreleased
                 )
-            }
         } catch (_: Throwable) {
             null
         }
@@ -448,17 +439,8 @@ object DoubanHotService {
         val encoded = runCatching { URLEncoder.encode(clean, "UTF-8") }.getOrDefault(clean)
         val url = "https://m.douban.com/rexxar/api/v2/search/subjects?q=$encoded&count=$count"
         val entries = try {
-            val req = Request.Builder()
-                .url(url)
-                .header("User-Agent", MOBILE_UA)
-                .header("Referer", "https://m.douban.com/search/")
-                .header("Accept", "application/json")
-                .build()
-            OkHttp.client(6000L).newCall(req).execute().use { res ->
-                if (!res.isSuccessful) return@use emptyList()
-                val body = res.body?.string().orEmpty()
-                parseSearchSubjectsList(body)
-            }
+            val body = DoubanHttpClient.shared.getJson(url, "https://m.douban.com/search/", 6000L).orEmpty()
+            if (body.isBlank()) emptyList() else parseSearchSubjectsList(body)
         } catch (t: Throwable) {
             Log.w(TAG, "searchSubjects failed ($clean): ${t.message}")
             emptyList()
@@ -519,19 +501,26 @@ object DoubanHotService {
         val endpoint = if (isMovie) "movie" else "tv"
         val referer = if (isMovie) "https://m.douban.com/movie/" else "https://m.douban.com/tv/"
 
+        val curYearStr = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR).toString()
+        val effectiveYear = when {
+            year.isNotBlank() && year != "全部" -> year
+            sort == "今年必看" -> curYearStr
+            else -> ""
+        }
         val tags = mutableListOf<String>()
         if (category == StandardCategory.ANIME) tags.add("动画")
         if (category == StandardCategory.VARIETY) tags.add("综艺")
-        if (year.isNotBlank() && year != "全部") tags.add(year)
+        if (effectiveYear.isNotBlank()) tags.add(effectiveYear)
         if (area.isNotBlank() && area != "全部") {
             tags.add(if (area == "大陆") "中国大陆" else area)
         }
         if (genre.isNotBlank() && genre != "全部" && genre !in tags) tags.add(genre)
 
         val sortCode = when (sort) {
-            "高分优先" -> "S"
+            "高分优先", "高分经典" -> "S"
             "最新优先" -> "R"
-            else -> "T"
+            "今年必看" -> "T"
+            else -> "U"
         }
         val cacheKey = "disc_${category.key}_${tags.joinToString(",")}_${sortCode}_$start"
         cache[cacheKey]?.let { entry ->
@@ -543,17 +532,8 @@ object DoubanHotService {
         val encTags = runCatching { URLEncoder.encode(tags.joinToString(","), "UTF-8") }.getOrDefault("")
         val url = "https://m.douban.com/rexxar/api/v2/$endpoint/recommend?refresh=0&start=$start&count=$count&selected_categories=%7B%7D&uncollect=false&tags=$encTags&sort=$sortCode"
         val entries = try {
-            val req = Request.Builder()
-                .url(url)
-                .header("User-Agent", MOBILE_UA)
-                .header("Referer", referer)
-                .header("Accept", "application/json")
-                .build()
-            OkHttp.client(6500L).newCall(req).execute().use { res ->
-                if (!res.isSuccessful) return@use emptyList()
-                val body = res.body?.string().orEmpty()
-                parseRecommendItems(body, category, referer)
-            }
+            val body = DoubanHttpClient.shared.getJson(url, referer, 6500L).orEmpty()
+            if (body.isBlank()) emptyList() else parseRecommendItems(body, category, referer)
         } catch (t: Throwable) {
             Log.w(TAG, "fetchFilteredDiscover failed ($tags): ${t.message}")
             emptyList()
@@ -611,17 +591,8 @@ object DoubanHotService {
         val referer = if (category == StandardCategory.MOVIE) "https://m.douban.com/movie/" else "https://m.douban.com/tv/"
         val url = "https://m.douban.com/rexxar/api/v2/subject_collection/$collectionId/items?start=$start&count=$count"
         val entries = try {
-            val req = Request.Builder()
-                .url(url)
-                .header("User-Agent", MOBILE_UA)
-                .header("Referer", referer)
-                .header("Accept", "application/json")
-                .build()
-            OkHttp.client(6500L).newCall(req).execute().use { res ->
-                if (!res.isSuccessful) return@use emptyList()
-                val body = res.body?.string().orEmpty()
-                parseCollection(body, category, referer)
-            }
+            val body = DoubanHttpClient.shared.getJson(url, referer, 6500L).orEmpty()
+            if (body.isBlank()) emptyList() else parseCollection(body, category, referer)
         } catch (t: Throwable) {
             Log.w(TAG, "fetchCuratedCollection failed ($collectionId): ${t.message}")
             emptyList()
@@ -702,6 +673,13 @@ object DoubanHotService {
             val picWithRef = if (coverUrl.startsWith("http", true)) "$coverUrl@Referer=$referer" else ""
             val ratingVal = target.optJSONObject("rating")?.optDouble("value", 0.0)?.toFloat() ?: 0f
             val sid = target.optString("id").trim()
+            val episodesInfo = target.optString("episodes_info").trim()
+            val episodesCount = target.optInt("episodes_count", 0)
+            val parsedRemarks = when {
+                episodesInfo.isNotBlank() -> episodesInfo
+                episodesCount > 1 -> "共${episodesCount}集"
+                else -> ""
+            }
 
             // Preserve sequel titles cleanly for movies (e.g. "飞驰人生2", "飞驰人生3")
             val keyTitle = if (cat == StandardCategory.MOVIE) rawTitle else WorkNormalizer.parse(rawTitle).baseTitle
@@ -718,6 +696,7 @@ object DoubanHotService {
                         area = area,
                         genre = genre,
                         rating = if (ratingVal in 0.5f..10.0f) ratingVal else 0f,
+                        remarks = parsedRemarks,
                         director = director,
                         cast = cast,
                         categoryHint = cat,
@@ -951,9 +930,72 @@ object DoubanHotService {
         }
     }
 
+    @Volatile
+    private var lastPersistMs = 0L
+
+    fun getAllCachedTitles(): List<String> {
+        val titles = LinkedHashSet<String>()
+        for (entry in cache.values) {
+            for (w in entry.items) {
+                if (w.displayTitle.isNotBlank()) titles.add(w.displayTitle)
+            }
+        }
+        return titles.toList()
+    }
+
+    /**
+     * Fetches a director/actor's Douban filmography works for [com.glint.tv.ui.person.PersonActivity].
+     */
+    suspend fun fetchPersonWorks(personName: String, limit: Int = 24): List<CanonicalWork> = withContext(Dispatchers.IO) {
+        val clean = personName.trim()
+        if (clean.length < 2) return@withContext emptyList()
+        val cacheKey = "person_$clean"
+        cache[cacheKey]?.let { entry ->
+            if (System.currentTimeMillis() - entry.timestamp < CACHE_TTL_MS && entry.items.isNotEmpty()) {
+                return@withContext entry.items
+            }
+        }
+        val fromSubjects = searchSubjects(clean, limit)
+        // Also fold in any locally cached works whose director/cast mentions this person
+        val combined = LinkedHashMap<String, CanonicalWork>()
+        for (w in fromSubjects) {
+            combined[w.canonicalKey] = w
+        }
+        for (entry in cache.values) {
+            for (w in entry.items) {
+                if (!combined.containsKey(w.canonicalKey) &&
+                    (w.director.contains(clean, ignoreCase = true) || w.cast.contains(clean, ignoreCase = true))
+                ) {
+                    combined[w.canonicalKey] = w
+                }
+            }
+        }
+        val result = combined.values.take(limit)
+        if (result.isNotEmpty()) {
+            cache[cacheKey] = CacheEntry(System.currentTimeMillis(), result)
+        }
+        result
+    }
+
     @Synchronized
     private fun persistMetaCacheAsync() {
         val sp = prefs ?: return
+        val now = System.currentTimeMillis()
+        // Debounce SharedPreferences serialization to avoid eMMC ANR churn on Android TV
+        if (now - lastPersistMs < 5_000L && metaCache.size < 520) return
+        lastPersistMs = now
+        // Trim unbounded in-memory caches for 32-bit RAM safety
+        if (metaCache.size > 600) {
+            val dropKeys = metaCache.entries.sortedBy { it.value.updatedAt }.take(metaCache.size - 500).map { it.key }
+            dropKeys.forEach { metaCache.remove(it) }
+        }
+        if (cache.size > 80) {
+            val dropKeys = cache.entries.sortedBy { it.value.timestamp }.take(cache.size - 50).map { it.key }
+            dropKeys.forEach { cache.remove(it) }
+        }
+        if (similarCache.size > 120) {
+            similarCache.keys.take(40).forEach { similarCache.remove(it) }
+        }
         try {
             val entries = metaCache.entries.sortedByDescending { it.value.updatedAt }.take(500)
             val obj = JSONObject()

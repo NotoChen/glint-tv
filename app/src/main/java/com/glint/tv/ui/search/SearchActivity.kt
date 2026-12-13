@@ -13,6 +13,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.github.catvod.CatVodHost
@@ -26,6 +27,7 @@ import com.glint.tv.core.catalog.SearchSuggestService
 import com.glint.tv.core.model.CanonicalWork
 import com.glint.tv.core.model.StandardCategory
 import com.glint.tv.databinding.ActivitySearchBinding
+import com.glint.tv.ui.common.AmbientColorExtractor
 import com.glint.tv.ui.common.PosterAdapter
 import com.glint.tv.ui.common.UiUtils
 import com.glint.tv.ui.detail.DetailActivity
@@ -33,6 +35,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
@@ -41,6 +44,7 @@ class SearchActivity : AppCompatActivity() {
     companion object {
         const val EXTRA_QUERY = "extra_query"
         const val EXTRA_IS_PERSON = "extra_is_person"
+        const val EXTRA_FROM_PUSH = "extra_from_push"
         private val KEYS = listOf(
             "A", "B", "C", "D", "E", "F",
             "G", "H", "I", "J", "K", "L",
@@ -48,7 +52,7 @@ class SearchActivity : AppCompatActivity() {
             "S", "T", "U", "V", "W", "X",
             "Y", "Z", "0", "1", "2", "3",
             "4", "5", "6", "7", "8", "9",
-            "⌫", "空格"
+            "⌫", "空格", "清空", "搜索"
         )
     }
 
@@ -57,6 +61,7 @@ class SearchActivity : AppCompatActivity() {
     private var searchJob: Job? = null
     private var suggestJob: Job? = null
     private var latestSuggestions: List<String> = emptyList()
+    private var latestSuggestionsQuery: String = ""
     private var hotSuggestions: List<String> = emptyList()
     private var hotDiscoverWorks: List<CanonicalWork> = emptyList()
 
@@ -68,18 +73,57 @@ class SearchActivity : AppCompatActivity() {
     private var precisionModeOnly = true
     private var activeTypeFilter = "全部"
     private var isPersonSearchMode = false
+    private var suppressSuggestWatcher = false
+    private var ambientOrbPendingUrl: String? = null
+    private val ambientOrbRunnable = Runnable {
+        if (!isFinishing && !isDestroyed) {
+            val clean = UiUtils.unwrapProxyImageUrl(ambientOrbPendingUrl.orEmpty())
+            if (clean.isNotBlank()) {
+                com.bumptech.glide.Glide.with(this)
+                    .asBitmap()
+                    .load(clean)
+                    .override(40, 60)
+                    .into(object : com.bumptech.glide.request.target.CustomTarget<android.graphics.Bitmap>() {
+                        override fun onResourceReady(
+                            resource: android.graphics.Bitmap,
+                            transition: com.bumptech.glide.request.transition.Transition<in android.graphics.Bitmap>?
+                        ) {
+                            if (isFinishing || isDestroyed) return
+                            val tint = AmbientColorExtractor.extractCinemaTint(resource)
+                            AmbientColorExtractor.animateRadialCinemaOrb(binding.searchAmbientOrb, tint)
+                        }
+
+                        override fun onLoadCleared(placeholder: android.graphics.drawable.Drawable?) {}
+                    })
+            }
+        }
+    }
+
+    private fun updateSearchAmbientOrb(url: String?) {
+        if (url.isNullOrBlank() || url == ambientOrbPendingUrl) return
+        ambientOrbPendingUrl = url
+        binding.searchAmbientOrb.removeCallbacks(ambientOrbRunnable)
+        binding.searchAmbientOrb.postDelayed(ambientOrbRunnable, 160L)
+    }
+
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(UiUtils.wrapFontScaleContext(newBase))
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivitySearchBinding.inflate(layoutInflater)
         setContentView(binding.root)
         UiUtils.enableImmersive(this)
+        AmbientColorExtractor.animateRadialCinemaOrb(
+            binding.searchAmbientOrb,
+            AmbientColorExtractor.DEFAULT_CINEMA_TINT
+        )
 
         binding.btnBack.setOnClickListener { finish() }
         binding.btnSearchSubmit.setOnClickListener { triggerSearch(binding.etQuery.text.toString()) }
         binding.btnClearQuery.setOnClickListener {
-            binding.etQuery.setText("")
-            showHotDiscoverShelf()
+            clearQueryAndShowHot()
         }
         binding.btnClearHistory.setOnClickListener {
             GlintApp.instance.settings.clearSearchHistory()
@@ -90,7 +134,9 @@ class SearchActivity : AppCompatActivity() {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             override fun afterTextChanged(s: Editable?) {
-                scheduleSuggestions(s?.toString().orEmpty())
+                if (!suppressSuggestWatcher) {
+                    scheduleSuggestions(s?.toString().orEmpty())
+                }
             }
         })
 
@@ -106,6 +152,7 @@ class SearchActivity : AppCompatActivity() {
         resultAdapter = PosterAdapter(
             isGridMode = true,
             onWorkClick = { work -> startActivity(DetailActivity.createIntent(this, work, false)) },
+            onWorkFocused = { work -> updateSearchAmbientOrb(work.pic) },
             matchLabelProvider = { work ->
                 val scored = scoredByKey[work.canonicalKey]
                 if (scored != null) {
@@ -120,62 +167,134 @@ class SearchActivity : AppCompatActivity() {
                 }
             }
         )
-        binding.rvSearchResults.layoutManager = GridLayoutManager(this, 4)
+        binding.rvSearchResults.layoutManager = GridLayoutManager(this, 5).apply {
+            initialPrefetchItemCount = 10
+        }
+        binding.rvSearchResults.setHasFixedSize(true)
+        binding.rvSearchResults.setItemViewCacheSize(10)
+        binding.rvSearchResults.itemAnimator = null
         binding.rvSearchResults.adapter = resultAdapter
 
-        binding.rvKeypad.layoutManager = GridLayoutManager(this, 6)
+        binding.rvKeypad.layoutManager = GridLayoutManager(this, 6).apply {
+            spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
+                override fun getSpanSize(position: Int): Int {
+                    return when (KEYS.getOrNull(position)) {
+                        "空格", "搜索" -> 2
+                        else -> 1
+                    }
+                }
+            }
+        }
+        binding.rvKeypad.setHasFixedSize(true)
+        binding.rvKeypad.itemAnimator = null
         binding.rvKeypad.adapter = KeypadAdapter(KEYS) { key ->
             val cur = binding.etQuery.text.toString()
             when (key) {
                 "⌫" -> if (cur.isNotEmpty()) binding.etQuery.setText(cur.dropLast(1))
                 "空格" -> binding.etQuery.setText("$cur ")
+                "清空" -> {
+                    clearQueryAndShowHot()
+                    return@KeypadAdapter
+                }
+                "搜索" -> {
+                    triggerSearch(cur)
+                    return@KeypadAdapter
+                }
                 else -> binding.etQuery.setText(cur + key)
             }
             binding.etQuery.setSelection(binding.etQuery.text.length)
         }
 
-        val consoleUrl = CatVodHost.getAddress(false)
-        binding.tvSearchPushUrl.text = consoleUrl
-        binding.ivSearchQr.setImageBitmap(UiUtils.generateQrCode(consoleUrl, 200))
+        fun refreshSearchQr() {
+            val consoleUrl = CatVodHost.getAddress(false)
+            binding.tvSearchPushUrl.text = consoleUrl
+            val qrUrl = runCatching { GlintApp.instance.webServer.consoleUrlWithPairing() }.getOrDefault(consoleUrl)
+            binding.ivSearchQr.setImageBitmap(UiUtils.generateQrCode(qrUrl, 200))
+        }
+        refreshSearchQr()
+        lifecycleScope.launch {
+            GlintApp.instance.lanAddressVersion.collectLatest { refreshSearchQr() }
+        }
 
         renderHistoryChips()
         loadInitialHotSuggestions()
 
-        // Also listen to live pushed search events while already in SearchActivity
+        // Also listen to live pushed search events only while SearchActivity is foregrounded
         lifecycleScope.launch {
-            GlintApp.instance.webServer.pushedSearchEvents.collectLatest { keyword ->
-                binding.etQuery.setText(keyword)
-                triggerSearch(keyword)
+            repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+                GlintApp.instance.webServer.pushedSearchEvents.collectLatest { keyword ->
+                    setQueryProgrammatically(keyword)
+                    triggerSearch(keyword, allowAutoPinyinConvert = false)
+                }
             }
         }
 
         val initialQuery = intent.getStringExtra(EXTRA_QUERY)?.trim().orEmpty()
         val initialPerson = intent.getBooleanExtra(EXTRA_IS_PERSON, false)
+        val initialFromPush = intent.getBooleanExtra(EXTRA_FROM_PUSH, false)
         if (initialQuery.isNotEmpty()) {
-            binding.etQuery.setText(initialQuery)
-            triggerSearch(initialQuery, allowAutoPinyinConvert = !initialPerson, forcePersonMode = initialPerson)
+            setQueryProgrammatically(initialQuery)
+            triggerSearch(
+                initialQuery,
+                allowAutoPinyinConvert = !initialPerson && !initialFromPush,
+                forcePersonMode = initialPerson
+            )
+        } else {
+            // Land initial D-Pad focus on the on-screen A-Z keypad instead of top-left Back button or EditText
+            binding.rvKeypad.post {
+                if (!isFinishing && !isDestroyed && (currentFocus == null || currentFocus === binding.btnBack || currentFocus === binding.etQuery)) {
+                    binding.rvKeypad.getChildAt(0)?.requestFocus()
+                }
+            }
         }
+    }
+
+    private fun clearQueryAndShowHot() {
+        searchJob?.cancel()
+        suggestJob?.cancel()
+        latestSuggestions = emptyList()
+        latestSuggestionsQuery = ""
+        binding.searchProgress.visibility = View.GONE
+        setQueryProgrammatically("")
+        renderSuggestionChips("热搜直达", hotSuggestions)
+        showHotDiscoverShelf()
+    }
+
+    private fun setQueryProgrammatically(text: String) {
+        suppressSuggestWatcher = true
+        suggestJob?.cancel()
+        latestSuggestions = emptyList()
+        latestSuggestionsQuery = ""
+        binding.etQuery.setText(text)
+        binding.etQuery.setSelection(text.length)
+        suppressSuggestWatcher = false
     }
 
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
         val q = intent?.getStringExtra(EXTRA_QUERY)?.trim().orEmpty()
         val isPerson = intent?.getBooleanExtra(EXTRA_IS_PERSON, false) ?: false
+        val fromPush = intent?.getBooleanExtra(EXTRA_FROM_PUSH, false) ?: false
         if (q.isNotEmpty()) {
-            binding.etQuery.setText(q)
-            triggerSearch(q, allowAutoPinyinConvert = !isPerson, forcePersonMode = isPerson)
+            setQueryProgrammatically(q)
+            triggerSearch(q, allowAutoPinyinConvert = !isPerson && !fromPush, forcePersonMode = isPerson)
         }
     }
 
     override fun onResume() {
         super.onResume()
-        resultAdapter.notifyDataSetChanged()
+        resultAdapter.refreshWatchedBadgesOnly()
+    }
+
+    override fun onDestroy() {
+        binding.searchAmbientOrb.removeCallbacks(ambientOrbRunnable)
+        super.onDestroy()
     }
 
     private fun loadInitialHotSuggestions() {
         lifecycleScope.launch {
-            val series = DoubanHotService.fetchTrending(StandardCategory.SERIES, 8)
-            val movies = DoubanHotService.fetchTrending(StandardCategory.MOVIE, 8)
+            val series = DoubanHotService.fetchTrending(StandardCategory.SERIES, 10)
+            val movies = DoubanHotService.fetchTrending(StandardCategory.MOVIE, 10)
             val combinedWorks = ArrayList<com.glint.tv.core.model.CanonicalWork>()
             val seen = HashSet<String>()
             val max = maxOf(series.size, movies.size)
@@ -183,10 +302,10 @@ class SearchActivity : AppCompatActivity() {
                 series.getOrNull(i)?.let { if (seen.add(it.canonicalKey)) combinedWorks.add(it) }
                 movies.getOrNull(i)?.let { if (seen.add(it.canonicalKey)) combinedWorks.add(it) }
             }
-            hotDiscoverWorks = combinedWorks.take(12)
+            hotDiscoverWorks = combinedWorks.take(15)
             hotSuggestions = hotDiscoverWorks.map { it.displayTitle }.take(10)
             if (binding.etQuery.text.isNullOrBlank()) {
-                renderSuggestionChips("热搜直达：", hotSuggestions)
+                renderSuggestionChips("热搜直达", hotSuggestions)
                 showHotDiscoverShelf()
             }
         }
@@ -197,11 +316,13 @@ class SearchActivity : AppCompatActivity() {
         allScoredResults = emptyList()
         scoredByKey = emptyMap()
         binding.svSearchFilterBar.visibility = View.GONE
+        binding.tvResultEyebrow.text = "TRENDING NOW"
         if (hotDiscoverWorks.isNotEmpty()) {
-            binding.tvResultStatus.text = "大家都在搜 · 今日高分热播（点片直达，或输中文 / 拼音首字母全网搜）"
+            binding.tvResultStatus.text = "大家都在搜 · 今日高分热播"
             resultAdapter.submitList(hotDiscoverWorks)
+            updateSearchAmbientOrb(hotDiscoverWorks.firstOrNull()?.pic)
         } else {
-            binding.tvResultStatus.text = "输入中文片名或拼音首字母（如 QYN / LLDQ）全网多仓归并搜索"
+            binding.tvResultStatus.text = "大家都在搜 · 输片名或拼音首字母全网搜"
             resultAdapter.submitList(emptyList())
         }
     }
@@ -211,78 +332,93 @@ class SearchActivity : AppCompatActivity() {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) {
             latestSuggestions = emptyList()
-            renderSuggestionChips("热搜直达：", hotSuggestions)
+            latestSuggestionsQuery = ""
+            renderSuggestionChips("热搜直达", hotSuggestions)
             return
+        }
+        // Instant 0ms offline pinyin-initials & cached-catalog suggestions BEFORE network debounce!
+        val historyExtra = GlintApp.instance.settings.getSearchHistory()
+        val offlineInstant = SearchSuggestService.suggestInstantOffline(trimmed, historyExtra)
+        latestSuggestions = offlineInstant
+        latestSuggestionsQuery = trimmed
+        if (offlineInstant.isNotEmpty()) {
+            val label = if (SearchSuggestService.isPureAsciiPinyin(trimmed)) "拼音联想" else "相关片名"
+            renderSuggestionChips(label, offlineInstant)
         }
         suggestJob = lifecycleScope.launch {
             delay(180L)
-            val list = SearchSuggestService.suggest(trimmed)
+            val online = SearchSuggestService.suggest(trimmed)
+            val merged = LinkedHashSet<String>(offlineInstant.size + online.size)
+            merged.addAll(offlineInstant)
+            merged.addAll(online)
+            val list = merged.take(10)
             latestSuggestions = list
+            latestSuggestionsQuery = trimmed
             if (list.isNotEmpty()) {
                 val label = if (SearchSuggestService.isPureAsciiPinyin(trimmed)) {
-                    "拼音联想中文："
+                    "拼音联想"
                 } else {
-                    "相关片名："
+                    "相关片名"
                 }
                 renderSuggestionChips(label, list)
             } else if (SearchSuggestService.isPureAsciiPinyin(trimmed)) {
-                renderSuggestionChips("拼音联想：", emptyList())
+                renderSuggestionChips("拼音联想", emptyList())
             }
         }
     }
 
     private fun renderSuggestionChips(label: String, suggestions: List<String>) {
         binding.tvSuggestLabel.text = label
-        binding.llSuggestChips.removeAllViews()
-        if (suggestions.isEmpty()) {
-            val hint = TextView(this).apply {
-                text = "继续输入更多拼音字母获取中文片名候选，或直接点「搜索」"
-                setTextColor(getColor(R.color.sy_text_muted))
-                textSize = 12f
-            }
-            binding.llSuggestChips.addView(hint)
-            return
-        }
-        for (word in suggestions) {
-            val pill = TextView(this, null, 0, R.style.Glint_PillButton).apply {
-                text = word
-                textSize = 12.5f
-                setPadding(
-                    UiUtils.dp(this@SearchActivity, 13),
-                    UiUtils.dp(this@SearchActivity, 5),
-                    UiUtils.dp(this@SearchActivity, 13),
-                    UiUtils.dp(this@SearchActivity, 5)
-                )
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    marginEnd = UiUtils.dp(this@SearchActivity, 8)
+        UiUtils.rebuildPillsPreservingFocus(binding.llSuggestChips) {
+            if (suggestions.isEmpty()) {
+                val hint = TextView(this).apply {
+                    text = "继续输入更多拼音字母获取中文片名候选，或直接点「搜索」"
+                    setTextColor(getColor(R.color.sy_text_muted))
+                    textSize = 12f
                 }
-                setOnClickListener {
-                    binding.etQuery.setText(word)
-                    binding.etQuery.setSelection(word.length)
-                    triggerSearch(word, allowAutoPinyinConvert = false)
-                }
+                binding.llSuggestChips.addView(hint)
+                return@rebuildPillsPreservingFocus
             }
-            binding.llSuggestChips.addView(pill)
-        }
-        val currentRaw = binding.etQuery.text?.toString()?.trim().orEmpty()
-        if (SearchSuggestService.isPureAsciiPinyin(currentRaw)) {
-            val rawPill = TextView(this, null, 0, R.style.Glint_PillButton).apply {
-                text = "原词: $currentRaw"
-                textSize = 12f
-                setPadding(
-                    UiUtils.dp(this@SearchActivity, 12),
-                    UiUtils.dp(this@SearchActivity, 5),
-                    UiUtils.dp(this@SearchActivity, 12),
-                    UiUtils.dp(this@SearchActivity, 5)
-                )
-                setOnClickListener {
-                    triggerSearch(currentRaw, allowAutoPinyinConvert = false)
+            for (word in suggestions) {
+                val pill = TextView(this, null, 0, R.style.Glint_PillButton).apply {
+                    text = word
+                    textSize = 12.5f
+                    setPadding(
+                        UiUtils.dp(this@SearchActivity, 13),
+                        UiUtils.dp(this@SearchActivity, 5),
+                        UiUtils.dp(this@SearchActivity, 13),
+                        UiUtils.dp(this@SearchActivity, 5)
+                    )
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        marginEnd = UiUtils.dp(this@SearchActivity, 8)
+                    }
+                    setOnClickListener {
+                        setQueryProgrammatically(word)
+                        triggerSearch(word, allowAutoPinyinConvert = false)
+                    }
                 }
+                binding.llSuggestChips.addView(pill)
             }
-            binding.llSuggestChips.addView(rawPill)
+            val currentRaw = binding.etQuery.text?.toString()?.trim().orEmpty()
+            if (SearchSuggestService.isPureAsciiPinyin(currentRaw)) {
+                val rawPill = TextView(this, null, 0, R.style.Glint_PillButton).apply {
+                    text = "原词: $currentRaw"
+                    textSize = 12f
+                    setPadding(
+                        UiUtils.dp(this@SearchActivity, 12),
+                        UiUtils.dp(this@SearchActivity, 5),
+                        UiUtils.dp(this@SearchActivity, 12),
+                        UiUtils.dp(this@SearchActivity, 5)
+                    )
+                    setOnClickListener {
+                        triggerSearch(currentRaw, allowAutoPinyinConvert = false)
+                    }
+                }
+                binding.llSuggestChips.addView(rawPill)
+            }
         }
     }
 
@@ -308,6 +444,7 @@ class SearchActivity : AppCompatActivity() {
         activeTypeFilter = "全部"
         isPersonSearchMode = forcePersonMode
         binding.svSearchFilterBar.visibility = View.GONE
+        binding.tvResultEyebrow.text = "SEARCH RESULTS"
         resultAdapter.submitList(emptyList())
         binding.searchProgress.visibility = View.VISIBLE
 
@@ -317,10 +454,16 @@ class SearchActivity : AppCompatActivity() {
 
             if (allowAutoPinyinConvert && SearchSuggestService.isPureAsciiPinyin(rawQuery)) {
                 binding.tvResultStatus.text = "正在将「$rawQuery」智能识别为中文片名..."
-                val suggestions = latestSuggestions.ifEmpty { SearchSuggestService.suggest(rawQuery) }
+                val cachedForSame = if (latestSuggestionsQuery.equals(rawQuery, ignoreCase = true)) {
+                    latestSuggestions
+                } else {
+                    emptyList()
+                }
+                val suggestions = cachedForSame.ifEmpty { SearchSuggestService.suggest(rawQuery) }
                 latestSuggestions = suggestions
+                latestSuggestionsQuery = rawQuery
                 if (suggestions.isNotEmpty()) {
-                    renderSuggestionChips("拼音联想中文：", suggestions)
+                    renderSuggestionChips("拼音联想", suggestions)
                     effectiveQuery = suggestions.first()
                     convertedNote = "（已由「$rawQuery」智能转中文）"
                 }
@@ -378,8 +521,12 @@ class SearchActivity : AppCompatActivity() {
             val doubanJob = launch(Dispatchers.IO) {
                 val dWorks = DoubanHotService.searchSubjects(effectiveQuery, count = 24)
                 if (dWorks.isNotEmpty()) {
-                    latestDoubanWorks = dWorks
-                    runOnUiThread { mergeAndApply() }
+                    kotlinx.coroutines.withContext(Dispatchers.Main) {
+                        if (isActive && !isFinishing && !isDestroyed) {
+                            latestDoubanWorks = dWorks
+                            mergeAndApply()
+                        }
+                    }
                 }
             }
 
@@ -439,39 +586,40 @@ class SearchActivity : AppCompatActivity() {
         }
 
         resultAdapter.submitList(finalList.map { it.work })
+        finalList.firstOrNull()?.work?.pic?.let { updateSearchAmbientOrb(it) }
 
         // Render Precision / All / Category filter pills
         if (allScoredResults.isNotEmpty()) {
             binding.svSearchFilterBar.visibility = View.VISIBLE
-            binding.llSearchFilterPills.removeAllViews()
-
-            if (hasPrecisionHits) {
+            UiUtils.rebuildPillsPreservingFocus(binding.llSearchFilterPills) {
+                if (hasPrecisionHits) {
+                    binding.llSearchFilterPills.addView(
+                        createFilterPill("精准匹配 (${exactOrHigh.size})", effectivePrecision) {
+                            precisionModeOnly = true
+                            activeTypeFilter = "全部"
+                            renderFilteredSearchResults()
+                        }
+                    )
+                }
                 binding.llSearchFilterPills.addView(
-                    createFilterPill("精准匹配 (${exactOrHigh.size})", effectivePrecision) {
-                        precisionModeOnly = true
+                    createFilterPill("全部相关 (${allScoredResults.size})", !effectivePrecision) {
+                        precisionModeOnly = false
                         activeTypeFilter = "全部"
                         renderFilteredSearchResults()
                     }
                 )
-            }
-            binding.llSearchFilterPills.addView(
-                createFilterPill("全部相关 (${allScoredResults.size})", !effectivePrecision) {
-                    precisionModeOnly = false
-                    activeTypeFilter = "全部"
-                    renderFilteredSearchResults()
-                }
-            )
 
-            val typeGroups = modeBase.groupingBy { classifyResultType(it.work) }.eachCount()
-                .filter { it.key.isNotEmpty() }
-            if (typeGroups.size >= 2) {
-                for ((typeLabel, count) in typeGroups.entries.sortedByDescending { it.value }) {
-                    binding.llSearchFilterPills.addView(
-                        createFilterPill("$typeLabel ($count)", activeTypeFilter == typeLabel) {
-                            activeTypeFilter = if (activeTypeFilter == typeLabel) "全部" else typeLabel
-                            renderFilteredSearchResults()
-                        }
-                    )
+                val typeGroups = modeBase.groupingBy { classifyResultType(it.work) }.eachCount()
+                    .filter { it.key.isNotEmpty() }
+                if (typeGroups.size >= 2) {
+                    for ((typeLabel, count) in typeGroups.entries.sortedByDescending { it.value }) {
+                        binding.llSearchFilterPills.addView(
+                            createFilterPill("$typeLabel ($count)", activeTypeFilter == typeLabel) {
+                                activeTypeFilter = if (activeTypeFilter == typeLabel) "全部" else typeLabel
+                                renderFilteredSearchResults()
+                            }
+                        )
+                    }
                 }
             }
         } else {
@@ -529,34 +677,84 @@ class SearchActivity : AppCompatActivity() {
     }
 
     private fun renderHistoryChips() {
-        binding.llHistoryChips.removeAllViews()
-        val list = GlintApp.instance.settings.getSearchHistory()
-        if (list.isEmpty()) {
-            val empty = TextView(this).apply {
-                text = "暂无搜索历史"
-                setTextColor(getColor(R.color.sy_text_muted))
-                textSize = 12f
-            }
-            binding.llHistoryChips.addView(empty)
-            return
-        }
-        for (q in list.take(8)) {
-            val pill = TextView(this, null, 0, R.style.Glint_PillButton).apply {
-                text = q
-                textSize = 12f
-                gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    bottomMargin = UiUtils.dp(this@SearchActivity, 6)
+        UiUtils.rebuildPillsPreservingFocus(binding.llHistoryChips) {
+            val list = GlintApp.instance.settings.getSearchHistory()
+            if (list.isEmpty()) {
+                val empty = TextView(this).apply {
+                    text = "暂无搜索历史"
+                    setTextColor(getColor(R.color.sy_text_muted))
+                    textSize = 12f
                 }
-                setOnClickListener {
-                    binding.etQuery.setText(q)
-                    triggerSearch(q)
-                }
+                binding.llHistoryChips.addView(empty)
+                return@rebuildPillsPreservingFocus
             }
-            binding.llHistoryChips.addView(pill)
+            // Compact 2-column paired recent-search chips so all 6 fit above the fold without bottom clipping
+            val pairs = list.take(6).chunked(2)
+            for (pair in pairs) {
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        bottomMargin = UiUtils.dp(this@SearchActivity, 5)
+                    }
+                }
+                pair.forEachIndexed { colIdx, q ->
+                    val pill = TextView(this, null, 0, R.style.Glint_PillButton).apply {
+                        text = q
+                        textSize = 11.5f
+                        maxLines = 1
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                        gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
+                        setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_clock_mini, 0, 0, 0)
+                        compoundDrawablePadding = UiUtils.dp(this@SearchActivity, 5)
+                        setPadding(
+                            UiUtils.dp(this@SearchActivity, 9),
+                            UiUtils.dp(this@SearchActivity, 5),
+                            UiUtils.dp(this@SearchActivity, 8),
+                            UiUtils.dp(this@SearchActivity, 5)
+                        )
+                        layoutParams = LinearLayout.LayoutParams(
+                            0,
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                            1f
+                        ).apply {
+                            if (colIdx == 0 && pair.size > 1) {
+                                marginEnd = UiUtils.dp(this@SearchActivity, 5)
+                            }
+                        }
+                        if (colIdx == 1 || pair.size == 1) {
+                            nextFocusRightId = R.id.rvSearchResults
+                        }
+                        setOnClickListener {
+                            setQueryProgrammatically(q)
+                            triggerSearch(q, allowAutoPinyinConvert = false)
+                        }
+                        setOnLongClickListener {
+                            GlintApp.instance.settings.removeSearchHistory(q)
+                            android.widget.Toast.makeText(this@SearchActivity, "已删除搜索记录：$q", android.widget.Toast.LENGTH_SHORT).show()
+                            renderHistoryChips()
+                            true
+                        }
+                        setOnKeyListener { v, keyCode, event ->
+                            if (keyCode == android.view.KeyEvent.KEYCODE_MENU && event.action == android.view.KeyEvent.ACTION_UP) {
+                                v.performLongClick()
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                    }
+                    row.addView(pill)
+                }
+                if (pair.size == 1) {
+                    row.addView(View(this).apply {
+                        layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+                    })
+                }
+                binding.llHistoryChips.addView(row)
+            }
         }
     }
 
@@ -566,14 +764,21 @@ class SearchActivity : AppCompatActivity() {
     ) : RecyclerView.Adapter<KeypadAdapter.KH>() {
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): KH {
-            val tv = TextView(parent.context, null, 0, R.style.Glint_PillButton).apply {
+            val tv = TextView(parent.context).apply {
+                setBackgroundResource(R.drawable.bg_keypad_tile)
+                setTextColor(parent.context.getColorStateList(R.color.selector_pill_text))
+                gravity = android.view.Gravity.CENTER
+                isFocusable = true
+                isClickable = true
+                isFocusableInTouchMode = false
                 textSize = 12f
-                setPadding(4, UiUtils.dp(parent.context, 7), 4, UiUtils.dp(parent.context, 7))
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                setPadding(4, UiUtils.dp(parent.context, 6), 4, UiUtils.dp(parent.context, 6))
                 layoutParams = RecyclerView.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply {
-                    val m = UiUtils.dp(parent.context, 3)
+                    val m = UiUtils.dp(parent.context, 2)
                     setMargins(m, m, m, m)
                 }
             }
@@ -585,6 +790,12 @@ class SearchActivity : AppCompatActivity() {
         override fun onBindViewHolder(holder: KH, position: Int) {
             val k = keys[position]
             holder.tv.text = k
+            holder.tv.isSelected = (k == "搜索")
+            holder.tv.nextFocusRightId = if ((position < 36 && position % 6 == 5) || k == "搜索") {
+                R.id.rvSearchResults
+            } else {
+                View.NO_ID
+            }
             holder.tv.setOnClickListener { onTap(k) }
         }
 

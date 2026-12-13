@@ -30,10 +30,19 @@ public class Global {
     private QuickJSContext runtime;
     public ExecutorService executor;
     private final Timer timer;
+    private volatile boolean destroyed = false;
 
     public Global(ExecutorService executor) {
         this.executor = executor;
-        this.timer = new Timer();
+        this.timer = new Timer("catvod-js-timer", true);
+    }
+
+    public void destroy() {
+        destroyed = true;
+        try {
+            timer.cancel();
+        } catch (Throwable ignored) {
+        }
     }
 
     @Keep
@@ -308,16 +317,38 @@ public class Global {
         return new Callback() {
             @Override
             public void onResponse(@NonNull Call call, @NonNull Response res) {
-                executor.submit(() -> {
-                    complete.call(Connect.success(runtime, req, res));
-                });
+                if (destroyed || executor.isShutdown()) {
+                    res.close();
+                    return;
+                }
+                try {
+                    executor.submit(() -> {
+                        if (destroyed || runtime == null) {
+                            res.close();
+                            return;
+                        }
+                        try {
+                            complete.call(Connect.success(runtime, req, res));
+                        } finally {
+                            res.close();
+                        }
+                    });
+                } catch (Throwable ignored) {
+                    res.close();
+                }
             }
 
             @Override
             public void onFailure(@NonNull Call call, @NonNull IOException e) {
-                executor.submit(() -> {
-                    complete.call(Connect.error(runtime));
-                });
+                if (destroyed || executor.isShutdown()) return;
+                try {
+                    executor.submit(() -> {
+                        if (!destroyed && runtime != null) {
+                            complete.call(Connect.error(runtime));
+                        }
+                    });
+                } catch (Throwable ignored) {
+                }
             }
         };
     }

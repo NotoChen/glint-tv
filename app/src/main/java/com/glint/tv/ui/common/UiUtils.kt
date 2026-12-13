@@ -42,11 +42,51 @@ object UiUtils {
     private val PLACEHOLDER = ColorDrawable(Color.parseColor("#161B26"))
     private const val DEFAULT_UA = "Mozilla/5.0 (Linux; Android 11; TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
+    fun wrapFontScaleContext(newBase: Context): Context {
+        val prefs = newBase.getSharedPreferences("glint_settings_v1", Context.MODE_PRIVATE)
+        val size = com.glint.tv.core.prefs.TvFontSize.fromKey(prefs.getString("tv_font_size", null))
+        if (kotlin.math.abs(size.scale - 1.0f) < 0.01f) return newBase
+        val config = android.content.res.Configuration(newBase.resources.configuration)
+        config.fontScale = size.scale
+        return newBase.createConfigurationContext(config)
+    }
+
     fun enableImmersive(activity: Activity) {
         WindowCompat.setDecorFitsSystemWindows(activity.window, false)
         WindowInsetsControllerCompat(activity.window, activity.window.decorView).apply {
             hide(WindowInsetsCompat.Type.systemBars())
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+    }
+
+    /**
+     * Reliably moves TV focus to [view] even when Android is currently in touch mode
+     * (e.g. cold boot on Skyworth TV / emulator).
+     * IMPORTANT: Never immediately reset `isFocusableInTouchMode = false` while still in touch mode,
+     * because AOSP `View.setFocusableInTouchMode(false)` immediately invokes `clearFocus()`!
+     * Instead, leave `isFocusableInTouchMode = true` while focused and restore it cleanly once focus moves away.
+     */
+    fun requestTvFocus(view: android.view.View?): Boolean {
+        if (view == null || !view.isShown || !view.isEnabled) return false
+        if (view.isFocused) return true
+        if (!view.isFocusable) return false
+        return if (!view.isFocusableInTouchMode && view.isInTouchMode) {
+            view.isFocusableInTouchMode = true
+            val ok = view.requestFocus()
+            if (ok) {
+                val prevListener = view.onFocusChangeListener
+                view.setOnFocusChangeListener { v, hasFocus ->
+                    if (!hasFocus && !v.isInTouchMode) {
+                        v.isFocusableInTouchMode = false
+                    }
+                    prevListener?.onFocusChange(v, hasFocus)
+                }
+            } else {
+                view.isFocusableInTouchMode = false
+            }
+            ok
+        } else {
+            view.requestFocus()
         }
     }
 
@@ -57,7 +97,7 @@ object UiUtils {
      */
     fun installSpiderOverlayGuard(activity: Activity) {
         val decor = activity.window?.decorView as? android.view.ViewGroup ?: return
-        val guardTagKey = R.id.tvBrand
+        val guardTagKey = R.id.ivBrandLogo
         if (decor.getTag(guardTagKey) == true) return
         decor.setTag(guardTagKey, true)
 
@@ -130,9 +170,75 @@ object UiUtils {
         })
     }
 
+    /**
+     * Unwraps third-party spider image-proxy URLs that routinely return HTTP 502
+     * (e.g. `https://api.cfysoft.cc/hg/img.php?b=<base64-url>` or `?url=https%3A%2F%2F...`)
+     * directly to their underlying CDN HTTPS image URL.
+     */
+    fun unwrapProxyImageUrl(rawUrl: String): String {
+        val trimmed = rawUrl.trim()
+        if (!trimmed.startsWith("http://", true) && !trimmed.startsWith("https://", true)) return trimmed
+        val qIdx = trimmed.indexOf('?')
+        if (qIdx < 0) return trimmed
+        val pathLower = trimmed.substring(0, qIdx).lowercase()
+        val looksLikeImgProxy = pathLower.endsWith("/img.php") ||
+            pathLower.contains("/imgproxy") ||
+            pathLower.contains("/imageproxy")
+        if (!looksLikeImgProxy) return trimmed
+        val query = trimmed.substring(qIdx + 1)
+        for (pair in query.split('&')) {
+            val eq = pair.indexOf('=')
+            if (eq <= 0) continue
+            val k = pair.substring(0, eq).lowercase()
+            val v = pair.substring(eq + 1)
+            if (v.isBlank()) continue
+            if (k == "b" || k == "b64" || k == "base64") {
+                val decoded = runCatching {
+                    val urlDecoded = java.net.URLDecoder.decode(v, "UTF-8")
+                    val normalized = urlDecoded.replace('-', '+').replace('_', '/')
+                    val padded = normalized + "=".repeat((4 - normalized.length % 4) % 4)
+                    val bytes = decodeBase64Compat(padded)
+                    String(bytes, Charsets.UTF_8).trim()
+                }.getOrNull()
+                if (!decoded.isNullOrBlank() && com.glint.tv.core.net.TlsCompat.isSafePublicHttpUrl(decoded)) {
+                    return decoded
+                }
+            } else if (k == "url" || k == "img" || k == "src") {
+                val decoded = runCatching { java.net.URLDecoder.decode(v, "UTF-8").trim() }.getOrNull()
+                if (!decoded.isNullOrBlank() && com.glint.tv.core.net.TlsCompat.isSafePublicHttpUrl(decoded)) {
+                    return decoded
+                }
+            }
+        }
+        return trimmed
+    }
+
+    private fun decodeBase64Compat(input: String): ByteArray {
+        val table = IntArray(128) { -1 }
+        val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+        for (i in alphabet.indices) table[alphabet[i].code] = i
+        val out = java.io.ByteArrayOutputStream(input.length * 3 / 4)
+        var acc = 0
+        var bits = 0
+        for (ch in input) {
+            if (ch == '=') break
+            val code = ch.code
+            if (code >= 128) continue
+            val v = table[code]
+            if (v < 0) continue
+            acc = (acc shl 6) or v
+            bits += 6
+            if (bits >= 8) {
+                bits -= 8
+                out.write((acc ushr bits) and 0xFF)
+            }
+        }
+        return out.toByteArray()
+    }
+
     private fun buildGlideModel(rawUrl: String): Any {
         val parts = rawUrl.split("@")
-        val cleanUrl = parts[0].trim()
+        val cleanUrl = unwrapProxyImageUrl(parts[0].trim())
         val headers = LazyHeaders.Builder().addHeader("User-Agent", DEFAULT_UA)
         for (i in 1 until parts.size) {
             val kv = parts[i].split("=", limit = 2)
@@ -143,21 +249,51 @@ object UiUtils {
         return GlideUrl(cleanUrl, headers.build())
     }
 
+    /**
+     * Rebuilds a dynamic horizontal pill/chip container without letting Android throw D-Pad focus
+     * back to the top-left Back button when the currently focused pill is removed.
+     */
+    fun rebuildPillsPreservingFocus(
+        container: android.view.ViewGroup,
+        preferredIndex: Int? = null,
+        builder: () -> Unit
+    ) {
+        val focusedChild = container.focusedChild
+        val hadFocusInside = focusedChild != null
+        val prevIndex = if (hadFocusInside) container.indexOfChild(focusedChild) else -1
+
+        container.removeAllViews()
+        builder()
+
+        if (hadFocusInside && container.childCount > 0) {
+            val targetIdx = (preferredIndex ?: prevIndex).coerceIn(0, container.childCount - 1)
+            val candidate = container.getChildAt(targetIdx)
+            val focusTarget = if (candidate != null && candidate.isFocusable) {
+                candidate
+            } else {
+                (0 until container.childCount).map { container.getChildAt(it) }.firstOrNull { it.isFocusable }
+            }
+            focusTarget?.requestFocus()
+        }
+    }
+
     fun loadPoster(imageView: ImageView, url: String?, fallbackTitle: String = "") {
-        val fallback = if (fallbackTitle.isNotBlank()) CinemaPosterFallbackDrawable(fallbackTitle) else PLACEHOLDER
         if (url.isNullOrBlank()) {
             imageView.tag = null
+            runCatching { Glide.with(imageView).clear(imageView) }
+            val fallback = if (fallbackTitle.isNotBlank()) CinemaPosterFallbackDrawable(fallbackTitle) else PLACEHOLDER
             imageView.setImageDrawable(fallback)
             return
         }
         if (url == imageView.tag) return
         imageView.tag = url
         runCatching {
+            // Right-sized 200x290 RGB_565 decode (2.6x less GPU texture RAM on 240dpi TVs)
+            // + shared PLACEHOLDER (zero drawable allocation on cache hit) + no scroll crossfade jank
             Glide.with(imageView)
                 .load(buildGlideModel(url))
-                .placeholder(fallback)
-                .error(fallback)
-                .override(320, 480)
+                .placeholder(PLACEHOLDER)
+                .override(200, 290)
                 .format(DecodeFormat.PREFER_RGB_565)
                 .diskCacheStrategy(DiskCacheStrategy.AUTOMATIC)
                 .centerCrop()
@@ -168,7 +304,16 @@ object UiUtils {
                         target: Target<Drawable>,
                         isFirstResource: Boolean
                     ): Boolean {
-                        if (imageView.tag == url) imageView.tag = null
+                        if (imageView.tag == url) {
+                            imageView.tag = null
+                            if (fallbackTitle.isNotBlank()) {
+                                imageView.post {
+                                    if (imageView.tag == null) {
+                                        imageView.setImageDrawable(CinemaPosterFallbackDrawable(fallbackTitle))
+                                    }
+                                }
+                            }
+                        }
                         return false
                     }
 
@@ -180,7 +325,6 @@ object UiUtils {
                         isFirstResource: Boolean
                     ): Boolean = false
                 })
-                .transition(DrawableTransitionOptions.withCrossFade(150))
                 .into(imageView)
         }
     }
@@ -192,6 +336,7 @@ object UiUtils {
     fun loadBackdrop(imageView: ImageView, url: String?) {
         if (url.isNullOrBlank()) {
             imageView.tag = null
+            runCatching { Glide.with(imageView).clear(imageView) }
             imageView.setImageDrawable(ColorDrawable(Color.parseColor("#080A0F")))
             return
         }
@@ -228,10 +373,57 @@ object UiUtils {
         }
     }
 
+    /**
+     * Luminous shallow-bokeh Hero stage backdrop (220×124 RGB_565, ~54KB RAM):
+     * preserves rich cinematic color and depth on the right half of the Hero stage
+     * without showing awkward cropped portraits.
+     */
+    fun loadHeroBokeh(imageView: ImageView, url: String?) {
+        if (url.isNullOrBlank()) {
+            imageView.tag = null
+            runCatching { Glide.with(imageView).clear(imageView) }
+            imageView.setImageDrawable(ColorDrawable(Color.parseColor("#0A0D15")))
+            return
+        }
+        if (url == imageView.tag) return
+        imageView.tag = url
+        runCatching {
+            Glide.with(imageView)
+                .load(buildGlideModel(url))
+                .override(220, 124)
+                .format(DecodeFormat.PREFER_RGB_565)
+                .diskCacheStrategy(DiskCacheStrategy.AUTOMATIC)
+                .transform(CenterCrop(), CinemaBlurTransformation(radius = 3))
+                .transition(DrawableTransitionOptions.withCrossFade(280))
+                .into(imageView)
+        }
+    }
+
+    private val SPIDER_EMOJI_NOISE = Regex("[\\p{So}\\p{Cn}\\uFE0F\\u200D]+")
+    private val SPAM_FLAG_REGEX = Regex("免费分享|切勿上当|切勿相信|公众号|防失联|微信|QQ群|严禁倒卖|谨防受骗|联系客服|付费|广告")
+
+    /**
+     * Strips noisy decorative emojis (e.g. 💥🔥⚡🎬) embedded inside remote spider site names
+     * so source pills, history rows, and player drawers stay calm and cinema-grade.
+     */
+    fun cleanSiteLabel(raw: String): String =
+        raw.replace(SPIDER_EMOJI_NOISE, "").replace(Regex("\\s{2,}"), " ").trim()
+
+    /**
+     * Sanitizes remote spider play-line (flag) names, replacing ad/scam warning spam
+     * (e.g. "免费分享！切勿上当！1") with a clean editorial label.
+     */
+    fun cleanFlagLabel(raw: String): String {
+        val cleaned = cleanSiteLabel(raw)
+        if (cleaned.isBlank() || SPAM_FLAG_REGEX.containsMatchIn(cleaned)) return "直连线路"
+        return cleaned
+    }
+
     fun formatEpisodeLabel(rawName: String, fallbackIndex: Int): String {
         val clean = rawName.trim()
         if (clean.isEmpty()) return "第${fallbackIndex + 1}集"
         if (clean.matches(Regex("^\\d{1,4}$"))) return "第${clean}集"
+        if (clean.startsWith("立即播放")) return "正片"
         return clean
     }
 
@@ -261,27 +453,30 @@ object UiUtils {
         return try {
             val hints = mapOf(EncodeHintType.MARGIN to 1, EncodeHintType.CHARACTER_SET to "UTF-8")
             val matrix = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, sizePx, sizePx, hints)
-            val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
-            for (x in 0 until sizePx) {
-                for (y in 0 until sizePx) {
-                    bmp.setPixel(x, y, if (matrix[x, y]) Color.BLACK else Color.WHITE)
+            val pixels = IntArray(sizePx * sizePx)
+            for (y in 0 until sizePx) {
+                val rowOffset = y * sizePx
+                for (x in 0 until sizePx) {
+                    pixels[rowOffset + x] = if (matrix[x, y]) Color.BLACK else Color.WHITE
                 }
             }
-            bmp
+            Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888).apply {
+                setPixels(pixels, 0, sizePx, 0, 0, sizePx, sizePx)
+            }
         } catch (_: Throwable) {
             null
         }
     }
 
-    fun attachGlassFocusScale(view: android.view.View, scale: Float = 1.055f) {
-        val interp = android.view.animation.DecelerateInterpolator(2f)
+    private val GLASS_FOCUS_INTERP = android.view.animation.PathInterpolator(0.22f, 1f, 0.36f, 1f)
+
+    fun attachGlassFocusScale(view: android.view.View, scale: Float = 1.05f) {
         fun animate(active: Boolean) {
             view.animate()
                 .scaleX(if (active) scale else 1.0f)
                 .scaleY(if (active) scale else 1.0f)
-                .translationZ(if (active) 10f else 0f)
-                .setDuration(150L)
-                .setInterpolator(interp)
+                .setDuration(if (active) 140L else 110L)
+                .setInterpolator(GLASS_FOCUS_INTERP)
                 .start()
         }
         view.setOnFocusChangeListener { _, hasFocus -> animate(hasFocus) }
@@ -307,6 +502,7 @@ object UiUtils {
     ) {
         val app = com.glint.tv.GlintApp.instance
         val isWatched = app.database.watchedKeys.contains(work.canonicalKey)
+        val isFav = app.database.favoritesFlow.value.any { it.canonicalKey == work.canonicalKey }
         val firstPerson = work.director.split(Regex("[/,，、|\\s]+")).firstOrNull { it.length >= 2 }
             ?: work.cast.split(Regex("[/,，、|\\s]+")).firstOrNull { it.length >= 2 }
 
@@ -316,19 +512,26 @@ object UiUtils {
                     com.glint.tv.ui.detail.DetailActivity.createIntent(context, work, autoPlay = true)
                 )
             },
-            "☆ 收藏 / 取消追剧" to {
-                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
-                    app.database.toggleFavorite(work)
-                    onStateChanged?.invoke()
+            (if (isFav) "★ 取消追剧收藏" else "☆ 加入追剧收藏") to {
+                app.appScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    val nowFav = app.database.toggleFavorite(work)
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        android.widget.Toast.makeText(
+                            context,
+                            if (nowFav) "已加入追剧收藏：${work.displayTitle}" else "已取消收藏：${work.displayTitle}",
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                        onStateChanged?.invoke()
+                    }
                 }
             },
             (if (isWatched) "✕ 取消「已看」标记" else "✓ 标记为「已看」") to {
-                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
+                app.appScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                     if (isWatched) {
-                        app.database.watchedKeys.remove(work.canonicalKey)
+                        app.database.markWatchedKey(work.canonicalKey, false)
                         app.database.deleteHistory(work.canonicalKey)
                     } else {
-                        app.database.watchedKeys.add(work.canonicalKey)
+                        app.database.markWatchedKey(work.canonicalKey, true)
                         app.database.upsertHistory(
                             com.glint.tv.core.db.WatchHistoryEntity(
                                 canonicalKey = work.canonicalKey,
@@ -350,7 +553,14 @@ object UiUtils {
                             )
                         )
                     }
-                    onStateChanged?.invoke()
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        android.widget.Toast.makeText(
+                            context,
+                            if (isWatched) "已取消「已看」标记" else "已标记为「已看」",
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                        onStateChanged?.invoke()
+                    }
                 }
             }
         )
@@ -365,12 +575,130 @@ object UiUtils {
             })
         }
 
-        androidx.appcompat.app.AlertDialog.Builder(context, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle(work.displayTitle)
-            .setItems(options.map { it.first }.toTypedArray()) { _, which ->
-                options.getOrNull(which)?.second?.invoke()
+        val dialog = android.app.Dialog(context)
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        val root = android.widget.LinearLayout(context).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setBackgroundResource(R.drawable.bg_floating_rail_island)
+            val padH = dp(context, 22)
+            val padV = dp(context, 20)
+            setPadding(padH, padV, padH, padV)
+            minimumWidth = dp(context, 340)
+        }
+        val titleTv = android.widget.TextView(context).apply {
+            text = work.displayTitle
+            setTextColor(Color.parseColor("#F5F5F7"))
+            textSize = 17f
+            typeface = Typeface.DEFAULT_BOLD
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(dp(context, 4), 0, dp(context, 4), dp(context, 12))
+        }
+        root.addView(titleTv)
+        var firstBtn: android.widget.TextView? = null
+        for ((label, action) in options) {
+            val cleanLabel = label.replace(Regex("^[▶☆★✓🎬]\\s*"), "")
+            val btn = android.widget.TextView(context, null, 0, R.style.Glint_PillButton).apply {
+                text = cleanLabel
+                setBackgroundResource(R.drawable.bg_episode_tile)
+                textSize = 13.5f
+                gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
+                setPadding(dp(context, 16), dp(context, 11), dp(context, 16), dp(context, 11))
+                layoutParams = android.widget.LinearLayout.LayoutParams(
+                    android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(context, 8) }
+                setOnClickListener {
+                    dialog.dismiss()
+                    action()
+                }
             }
-            .show()
+            if (firstBtn == null) firstBtn = btn
+            root.addView(btn)
+        }
+        dialog.setContentView(root)
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setDimAmount(0.68f)
+        }
+        dialog.show()
+        firstBtn?.post { requestTvFocus(firstBtn) }
+    }
+
+    /**
+     * VisionOS Liquid Glass confirmation dialog replacing stock Android grey AlertDialog.
+     */
+    fun showGlassConfirmDialog(
+        activity: Activity,
+        title: String,
+        message: String,
+        confirmLabel: String = "确认",
+        cancelLabel: String = "取消",
+        onConfirm: () -> Unit
+    ) {
+        if (activity.isFinishing || activity.isDestroyed) return
+        val dialog = android.app.Dialog(activity)
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        val root = android.widget.LinearLayout(activity).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setBackgroundResource(R.drawable.bg_floating_rail_island)
+            val pad = dp(activity, 24)
+            setPadding(pad, pad, pad, pad)
+            minimumWidth = dp(activity, 380)
+        }
+        root.addView(android.widget.TextView(activity).apply {
+            text = title
+            setTextColor(Color.parseColor("#F5F5F7"))
+            textSize = 18f
+            typeface = Typeface.DEFAULT_BOLD
+        })
+        root.addView(android.widget.TextView(activity).apply {
+            text = message
+            setTextColor(Color.parseColor("#9BA3B5"))
+            textSize = 13f
+            setLineSpacing(dp(activity, 3).toFloat(), 1f)
+            layoutParams = android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(activity, 10) }
+        })
+        val btnRow = android.widget.LinearLayout(activity).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.END
+            layoutParams = android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(activity, 22) }
+        }
+        val btnCancel = android.widget.TextView(activity, null, 0, R.style.Glint_PillButton).apply {
+            text = cancelLabel
+            textSize = 13f
+            setPadding(dp(activity, 18), dp(activity, 8), dp(activity, 18), dp(activity, 8))
+            layoutParams = android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(activity, 10) }
+            setOnClickListener { dialog.dismiss() }
+        }
+        val btnConfirm = android.widget.TextView(activity, null, 0, R.style.Glint_PrimaryButton).apply {
+            text = confirmLabel
+            textSize = 13f
+            setPadding(dp(activity, 20), dp(activity, 8), dp(activity, 20), dp(activity, 8))
+            setOnClickListener {
+                dialog.dismiss()
+                onConfirm()
+            }
+        }
+        btnRow.addView(btnCancel)
+        btnRow.addView(btnConfirm)
+        root.addView(btnRow)
+        dialog.setContentView(root)
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setDimAmount(0.72f)
+        }
+        dialog.show()
+        btnCancel.post { requestTvFocus(btnCancel) }
     }
 }
 
@@ -476,13 +804,25 @@ class CinemaPosterFallbackDrawable(private val title: String) : Drawable() {
         textAlign = Paint.Align.CENTER
     }
 
+    override fun onBoundsChange(bounds: android.graphics.Rect) {
+        super.onBoundsChange(bounds)
+        if (bounds.width() > 0 && bounds.height() > 0) {
+            bgPaint.shader = LinearGradient(
+                0f, 0f, bounds.width().toFloat(), bounds.height().toFloat(),
+                palette[0], palette[1], Shader.TileMode.CLAMP
+            )
+        }
+    }
+
     override fun draw(canvas: Canvas) {
         val b = bounds
         if (b.width() <= 0 || b.height() <= 0) return
-        bgPaint.shader = LinearGradient(
-            0f, 0f, b.width().toFloat(), b.height().toFloat(),
-            palette[0], palette[1], Shader.TileMode.CLAMP
-        )
+        if (bgPaint.shader == null) {
+            bgPaint.shader = LinearGradient(
+                0f, 0f, b.width().toFloat(), b.height().toFloat(),
+                palette[0], palette[1], Shader.TileMode.CLAMP
+            )
+        }
         canvas.drawRect(b, bgPaint)
 
         val cx = b.exactCenterX()
@@ -496,8 +836,8 @@ class CinemaPosterFallbackDrawable(private val title: String) : Drawable() {
             canvas.drawText(clean.take(mid), cx, cy - textPaint.textSize * 0.45f, textPaint)
             canvas.drawText(clean.drop(mid).take(8), cx, cy + textPaint.textSize * 0.85f, textPaint)
         }
-        subPaint.textSize = (b.width() * 0.068f).coerceIn(11f, 18f)
-        canvas.drawText("掠影 · GLINT", cx, b.bottom - b.height() * 0.14f, subPaint)
+        subPaint.textSize = (b.width() * 0.062f).coerceIn(10f, 16f)
+        canvas.drawText("GLINT CINEMA", cx, b.top + b.height() * 0.16f, subPaint)
     }
 
     override fun setAlpha(alpha: Int) {

@@ -2,15 +2,18 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginBottom="12dp"
+    android:layout_margin="6dp"
     android:background="@drawable/bg_glass_panel"
+    android:clipChildren="false"
+    android:clipToPadding="false"
     android:gravity="center_vertical"
     android:orientation="horizontal"
-    android:padding="14dp">
+    android:padding="13dp">
 
     <com.glint.tv.ui.widget.RoundedCardLayout
-        android:layout_width="86dp"
-        android:layout_height="118dp"
+        android:layout_width="82dp"
+        android:layout_height="116dp"
+        android:background="@color/sy_bg_surface"
         android:clickable="false"
         android:focusable="false">
 
@@ -25,61 +28,104 @@
     <LinearLayout
         android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:layout_marginStart="18dp"
+        android:layout_marginStart="15dp"
         android:layout_weight="1"
+        android:clipChildren="false"
+        android:clipToPadding="false"
         android:orientation="vertical">
 
         <TextView
             android:id="@+id/tvTitle"
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:fontFamily="sans-serif-medium"
+            android:maxLines="1"
             android:textColor="@color/sy_text_primary"
-            android:textSize="18sp"
+            android:textSize="16sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/tvProgressMeta"
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:textColor="@color/sy_accent_blue"
-            android:textSize="13sp" />
+            android:layout_marginTop="4dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="@color/sy_accent_amber"
+            android:textSize="11.5sp" />
+
+        <!-- Sleek 3.5dp Champagne Cinema Progress Bar -->
+        <FrameLayout
+            android:id="@+id/progressContainer"
+            android:layout_width="match_parent"
+            android:layout_height="3.5dp"
+            android:layout_marginTop="7dp"
+            android:background="@drawable/bg_progress_track_pill">
+
+            <View
+                android:id="@+id/viewProgress"
+                android:layout_width="24dp"
+                android:layout_height="match_parent"
+                android:background="@drawable/bg_progress_fill_pill" />
+        </FrameLayout>
 
         <TextView
             android:id="@+id/tvSourceMeta"
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:textColor="@color/sy_text_secondary"
-            android:textSize="12sp" />
-    </LinearLayout>
+            android:layout_marginTop="6dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="#8A93A6"
+            android:textSize="11sp" />
 
-    <LinearLayout
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:orientation="horizontal">
-
-        <TextView
-            android:id="@+id/btnResume"
-            style="@style/Glint.PrimaryButton"
-            android:layout_width="wrap_content"
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginEnd="8dp"
-            android:text="▶ 继续播放" />
+            android:layout_marginTop="10dp"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
-        <TextView
-            android:id="@+id/btnOpenDetail"
-            style="@style/Glint.PillButton"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginEnd="8dp"
-            android:text="详情" />
+            <TextView
+                android:id="@+id/btnResume"
+                style="@style/Glint.PrimaryButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="7dp"
+                android:paddingStart="13dp"
+                android:paddingTop="5dp"
+                android:paddingEnd="13dp"
+                android:paddingBottom="5dp"
+                android:text="▶ 续播"
+                android:textSize="11.5sp" />
 
-        <TextView
-            android:id="@+id/btnDelete"
-            style="@style/Glint.PillButton"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="删除" />
+            <TextView
+                android:id="@+id/btnOpenDetail"
+                style="@style/Glint.PillButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="7dp"
+                android:paddingStart="12dp"
+                android:paddingTop="5dp"
+                android:paddingEnd="12dp"
+                android:paddingBottom="5dp"
+                android:text="详情"
+                android:textSize="11.5sp" />
+
+            <TextView
+                android:id="@+id/btnDelete"
+                style="@style/Glint.PillButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:paddingStart="12dp"
+                android:paddingTop="5dp"
+                android:paddingEnd="12dp"
+                android:paddingBottom="5dp"
+                android:text="删除"
+                android:textSize="11.5sp" />
+        </LinearLayout>
     </LinearLayout>
 </LinearLayout>

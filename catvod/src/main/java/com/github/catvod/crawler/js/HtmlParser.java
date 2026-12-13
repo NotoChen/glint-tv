@@ -15,14 +15,14 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class HtmlParser {
-    private static String pdfh_html = "";
-    private static String pdfa_html = "";
+    private static final ThreadLocal<String> pdfh_html = new ThreadLocal<>();
+    private static final ThreadLocal<String> pdfa_html = new ThreadLocal<>();
     private static final Pattern p = Pattern.compile("url\\((.*?)\\)", Pattern.MULTILINE | Pattern.DOTALL);
     private static final Pattern NOADD_INDEX = Pattern.compile(":eq|:lt|:gt|:first|:last|^body$|^#"); // 不自动加eq下标索引
     private static final Pattern URLJOIN_ATTR = Pattern.compile("(url|src|href|-original|-src|-play|-url|style)$", Pattern.MULTILINE | Pattern.CASE_INSENSITIVE); // 需要自动urljoin的属性
     private static final Pattern SPECIAL_URL = Pattern.compile("^(ftp|magnet|thunder|ws):", Pattern.MULTILINE | Pattern.CASE_INSENSITIVE); // 过滤特殊链接,不走urlJoin
-    private static Document pdfh_doc = null;
-    private static Document pdfa_doc = null;
+    private static final ThreadLocal<Document> pdfh_doc = new ThreadLocal<>();
+    private static final ThreadLocal<Document> pdfa_doc = new ThreadLocal<>();
 
     public static String joinUrl(String parent, String child) {
         if (CatVodUtil.isEmpty(parent)) {
@@ -157,11 +157,12 @@ public class HtmlParser {
     }
 
     public static String parseDomForUrl(String html, String rule, String add_url) {
-        if (!pdfh_html.equals(html)) {
-            pdfh_html = html;
-            pdfh_doc = Jsoup.parse(html);
+        Document doc = pdfh_doc.get();
+        if (doc == null || !html.equals(pdfh_html.get())) {
+            pdfh_html.set(html);
+            doc = Jsoup.parse(html);
+            pdfh_doc.set(doc);
         }
-        Document doc = pdfh_doc;
         if (rule.equals("body&&Text") || rule.equals("Text")) {
             return doc.text();
         } else if (rule.equals("body&&Html") || rule.equals("Html")) {
@@ -224,11 +225,12 @@ public class HtmlParser {
     }
 
     public static List < String > parseDomForArray(String html, String rule) {
-        if (!pdfa_html.equals(html)) {
-            pdfa_html = html;
-            pdfa_doc = Jsoup.parse(html);
+        Document doc = pdfa_doc.get();
+        if (doc == null || !html.equals(pdfa_html.get())) {
+            pdfa_html.set(html);
+            doc = Jsoup.parse(html);
+            pdfa_doc.set(doc);
         }
-        Document doc = pdfa_doc;
         rule = parseHikerToJq(rule, false);
         String[] parses = rule.split(" ");
         Elements ret = new Elements();
@@ -274,11 +276,11 @@ public class HtmlParser {
     }
 
     public static List < String > parseDomForList(String html, String p1, String list_text, String list_url, String add_url) {
-        if (!pdfa_html.equals(html)) {
-            pdfa_html = html;
-            pdfa_doc = Jsoup.parse(html);
+        if (!html.equals(pdfa_html.get())) {
+            pdfa_html.set(html);
+            pdfa_doc.set(Jsoup.parse(html));
         }
-        Document doc = pdfa_doc;
+        Document doc = pdfa_doc.get();
         p1 = parseHikerToJq(p1, false);
         String[] parses = p1.split(" ");
         Elements ret = new Elements();

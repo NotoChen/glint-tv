@@ -20,15 +20,88 @@ import dalvik.system.DexClassLoader;
 import okhttp3.Response;
 
 public class JsLoader {
-    private static final ConcurrentHashMap<String, Spider> spiders = new ConcurrentHashMap<>();
-    private static final ConcurrentHashMap<String, Class<?>> classes = new ConcurrentHashMap<>();
+    private static final int MAX_JS_SPIDERS = 14;
+    private static final long INIT_FAILURE_COOLDOWN_MS = 45_000L;
+    private static final java.util.Set<JsLoader> ACTIVE_LOADERS = java.util.Collections.newSetFromMap(new ConcurrentHashMap<JsLoader, Boolean>());
+    private final ConcurrentHashMap<String, Spider> spiders = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Class<?>> classes = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Object> locks = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Long> failCooldownUntil = new ConcurrentHashMap<>();
+    private final java.util.LinkedHashMap<String, Boolean> lruOrder = new java.util.LinkedHashMap<>(16, 0.75f, true);
     //当前的Js爬虫key
     private volatile String recentKey = "";
 
+    public JsLoader() {
+        ACTIVE_LOADERS.add(this);
+    }
+
+    private Object lockFor(String name) {
+        Object existing = locks.get(name);
+        if (existing != null) return existing;
+        Object created = new Object();
+        Object prev = locks.putIfAbsent(name, created);
+        return prev != null ? prev : created;
+    }
+
+    private void touchAndEvictIfNeeded(String key) {
+        java.util.List<Spider> toDestroy = null;
+        synchronized (lruOrder) {
+            lruOrder.put(key, Boolean.TRUE);
+            if (lruOrder.size() > MAX_JS_SPIDERS) {
+                java.util.Iterator<String> it = lruOrder.keySet().iterator();
+                while (lruOrder.size() > MAX_JS_SPIDERS && it.hasNext()) {
+                    String victimKey = it.next();
+                    if (victimKey.equals(key) || victimKey.equals(recentKey)) continue;
+                    it.remove();
+                    Spider victim = spiders.remove(victimKey);
+                    if (victim != null) {
+                        if (toDestroy == null) toDestroy = new java.util.ArrayList<>();
+                        toDestroy.add(victim);
+                    }
+                }
+            }
+        }
+        if (toDestroy != null) {
+            for (Spider s : toDestroy) {
+                try {
+                    s.cancelByTag();
+                    s.destroy();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
+    public static void trimIdle(int keepCount) {
+        int cap = Math.max(0, keepCount);
+        for (JsLoader loader : ACTIVE_LOADERS) {
+            java.util.List<Spider> toDestroy = new java.util.ArrayList<>();
+            synchronized (loader.lruOrder) {
+                java.util.Iterator<String> it = loader.lruOrder.keySet().iterator();
+                while (loader.lruOrder.size() > cap && it.hasNext()) {
+                    String victimKey = it.next();
+                    if (cap > 0 && victimKey.equals(loader.recentKey)) continue;
+                    it.remove();
+                    Spider victim = loader.spiders.remove(victimKey);
+                    if (victim != null) toDestroy.add(victim);
+                }
+            }
+            for (Spider s : toDestroy) {
+                try {
+                    s.cancelByTag();
+                    s.destroy();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
     public static void destroy() {
-        for (Spider spider : spiders.values()){
-            spider.cancelByTag();
-            spider.destroy();
+        for (JsLoader loader : ACTIVE_LOADERS) {
+            for (Spider spider : loader.spiders.values()) {
+                spider.cancelByTag();
+                spider.destroy();
+            }
         }
     }
 
@@ -39,12 +112,20 @@ public class JsLoader {
         }
         spiders.clear();
         classes.clear();
+        locks.clear();
+        failCooldownUntil.clear();
+        synchronized (lruOrder) {
+            lruOrder.clear();
+        }
         recentKey = "";
+        ACTIVE_LOADERS.remove(this);
     }
 
     public static void stopAll() {
-        for (Spider spider : spiders.values()){
-            spider.cancelByTag();
+        for (JsLoader loader : ACTIVE_LOADERS) {
+            for (Spider spider : loader.spiders.values()) {
+                spider.cancelByTag();
+            }
         }
     }
 
@@ -110,24 +191,21 @@ public class JsLoader {
                 }
             }
         }
-        try {
-            if (cache.exists()) cache.delete();
-            Response response = OkHttp.newCall(jar).execute();
-            InputStream is = response.body().byteStream();
-            OutputStream os = new FileOutputStream(cache);
-            try {
-                byte[] buffer = new byte[2048];
+        try (Response response = OkHttp.newCall(jar).execute()) {
+            if (!response.isSuccessful() || response.body() == null) return null;
+            File tmp = new File(cache.getAbsolutePath() + ".tmp." + System.nanoTime());
+            try (InputStream is = response.body().byteStream(); OutputStream os = new FileOutputStream(tmp)) {
+                byte[] buffer = new byte[8192];
                 int length;
                 while ((length = is.read(buffer)) > 0) {
                     os.write(buffer, 0, length);
                 }
-            } finally {
-                try {
-                    is.close();
-                    os.close();
-                } catch (Exception e) {
-                    e.printStackTrace();
-                }
+                os.flush();
+            }
+            if (cache.exists()) cache.delete();
+            if (!tmp.renameTo(cache)) {
+                tmp.delete();
+                return null;
             }
             loadClassLoader(cache.getAbsolutePath(), key);
             return classes.get(key);
@@ -137,29 +215,51 @@ public class JsLoader {
         return null;
     }
 
-    public synchronized Spider getSpider(String key, String api, String ext, String jar) {
+    public Spider getSpider(String key, String api, String ext, String jar) {
         recentKey = key;
-        if (spiders.containsKey(key)){
-            Log.i("JSLoader", "echo-getSpider cached "+key);
-            return spiders.get(key);
+        Spider existing = spiders.get(key);
+        if (existing != null) {
+            touchAndEvictIfNeeded(key);
+            Log.i("JSLoader", "echo-getSpider cached " + key);
+            return existing;
+        }
+        Long cooldownUntil = failCooldownUntil.get(key);
+        if (cooldownUntil != null && System.currentTimeMillis() < cooldownUntil) {
+            return new SpiderNull();
         }
         Class<?> classLoader = null;
-        if (!jar.isEmpty()) {
+        if (jar != null && !jar.isEmpty()) {
             String[] urls = jar.split(";md5;");
             String jarUrl = urls[0];
             String jarKey = CatVodUtil.md5(jarUrl);
             String jarMd5 = urls.length > 1 ? urls[1].trim() : "";
-            classLoader = loadJarInternal(jarUrl, jarMd5, jarKey);
+            synchronized (lockFor("jar:" + jarKey)) {
+                classLoader = loadJarInternal(jarUrl, jarMd5, jarKey);
+            }
         }
-        try {
-            Log.i("JSLoader", "echo-getSpider load");
-            Spider sp = new JsSpider(key, api, classLoader);
-            sp.siteKey = key;
-            sp.init(CatVodHost.app(), ext);
-            spiders.put(key, sp);
-            return sp;
-        } catch (Throwable th) {
-            CatVodUtil.log("echo-getSpider-error "+th.getMessage());
+        synchronized (lockFor("site:" + key)) {
+            existing = spiders.get(key);
+            if (existing != null) {
+                touchAndEvictIfNeeded(key);
+                return existing;
+            }
+            cooldownUntil = failCooldownUntil.get(key);
+            if (cooldownUntil != null && System.currentTimeMillis() < cooldownUntil) {
+                return new SpiderNull();
+            }
+            try {
+                Log.i("JSLoader", "echo-getSpider load " + key);
+                Spider sp = new JsSpider(key, api, classLoader);
+                sp.siteKey = key;
+                sp.init(CatVodHost.app(), ext);
+                spiders.put(key, sp);
+                failCooldownUntil.remove(key);
+                touchAndEvictIfNeeded(key);
+                return sp;
+            } catch (Throwable th) {
+                failCooldownUntil.put(key, System.currentTimeMillis() + INIT_FAILURE_COOLDOWN_MS);
+                CatVodUtil.log("echo-getSpider-error " + th.getMessage());
+            }
         }
         return new SpiderNull();
     }

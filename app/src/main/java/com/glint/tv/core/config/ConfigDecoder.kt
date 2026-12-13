@@ -96,8 +96,10 @@ object ConfigDecoder {
     fun resolveRelativePaths(baseUrl: String, jsonText: String): String {
         if (baseUrl.isBlank() || !jsonText.contains("./")) return jsonText
         val baseDir = try {
-            val idx = baseUrl.lastIndexOf('/')
-            if (idx > 8) baseUrl.substring(0, idx + 1) else "$baseUrl/"
+            val cleanBase = baseUrl.substringBefore('?').substringBefore('#')
+            val schemeEnd = cleanBase.indexOf("://").let { if (it >= 0) it + 3 else 0 }
+            val idx = cleanBase.lastIndexOf('/')
+            if (idx >= schemeEnd) cleanBase.substring(0, idx + 1) else "$cleanBase/"
         } catch (_: Throwable) {
             return jsonText
         }

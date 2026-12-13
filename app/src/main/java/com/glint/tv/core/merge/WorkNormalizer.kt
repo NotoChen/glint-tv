@@ -156,7 +156,7 @@ object WorkNormalizer {
 
     fun buildCanonicalKey(title: String): String {
         return title.lowercase(Locale.ROOT)
-            .replace(Regex("[\\s\\p{Punct}\\p{IsPunctuation}·—–～~]+"), "")
+            .replace(Regex("[\\s\\p{P}·—–～~]+"), "")
             .ifEmpty { title.trim().lowercase(Locale.ROOT) }
     }
 

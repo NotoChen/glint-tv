@@ -261,8 +261,9 @@ class UnifiedCatalogService(
                 )
             )
             val directByKey = directWorks.associateBy { it.canonicalKey }
-            val mergedList = ArrayList<CanonicalWork>(trendingHead.size + directWorks.size)
+            val mergedList = ArrayList<CanonicalWork>(trendingHead.size + 8)
             val seenKeys = HashSet<String>()
+            val isDirectCatalogMode = (sort == "直连片库" || sort == "多源优先" || category == StandardCategory.SHORT_DRAMA)
 
             for (hot in trendingHead) {
                 seenKeys.add(hot.canonicalKey)
@@ -279,9 +280,13 @@ class UnifiedCatalogService(
                     }
                 )
             }
-            for (dw in directWorks) {
-                if (seenKeys.add(dw.canonicalKey)) mergedList.add(dw)
+            if (isDirectCatalogMode || trendingHead.isEmpty()) {
+                for (dw in directWorks) {
+                    if (seenKeys.add(dw.canonicalKey)) mergedList.add(dw)
+                }
             }
+            // When Douban already delivered a curated trending/discover page, keep the grid 100% clean
+            // (spider results above already attached direct-play sources without injecting uncurated/NSFW extras).
 
             val hasActiveFilter = (area.isNotBlank() && area != "全部")
                 || (genre.isNotBlank() && genre != "全部")
@@ -316,9 +321,9 @@ class UnifiedCatalogService(
                 works = trendingHead
             }
             return when (sort) {
-                "高分优先" -> works.sortedWith(compareByDescending<CanonicalWork> { it.rating }.thenByDescending { it.yearNumeric })
+                "高分优先", "高分经典" -> works.sortedWith(compareByDescending<CanonicalWork> { it.rating }.thenByDescending { it.yearNumeric })
                 "最新优先" -> works.sortedWith(compareByDescending<CanonicalWork> { it.yearNumeric }.thenByDescending { it.rating })
-                "多源优先" -> works.sortedWith(compareByDescending<CanonicalWork> { it.totalSources }.thenByDescending { it.yearNumeric })
+                "多源优先", "直连片库" -> works.sortedWith(compareByDescending<CanonicalWork> { it.yearNumeric }.thenByDescending { it.totalSources })
                 else -> works
             }
         }
@@ -327,8 +332,8 @@ class UnifiedCatalogService(
         val useDoubanFilter = (area.isNotBlank() && area != "全部")
             || (genre.isNotBlank() && genre != "全部")
             || (year.isNotBlank() && year != "全部")
-            || (sort.isNotBlank() && sort != "热门最新" && sort != "多源优先")
-        if (category != StandardCategory.SHORT_DRAMA) {
+            || (sort.isNotBlank() && sort != "热门最新" && sort != "多源优先" && sort != "直连片库")
+        if (category != StandardCategory.SHORT_DRAMA && sort != "直连片库") {
             val startOffset = ((page - 1).coerceAtLeast(0)) * 24
             trendingHead = if (useDoubanFilter) {
                 DoubanHotService.fetchFilteredDiscover(
@@ -348,14 +353,14 @@ class UnifiedCatalogService(
             }
         }
 
-        // Step 2: Stream direct-play sites concurrently so fast sites appear immediately (especially Short Drama & page 2+)
+        // Step 2: Stream direct-play sites concurrently to attach live sources (or full catalog for Short Drama / Direct mode)
         val allSites = healthEngine.sortSitesByHealth(repoManager.getAllUsableSites())
             .filter { healthEngine.getRecord(it.key).tier != SpeedTier.BROKEN }
         val mappedCandidates = allSites.filter { site ->
             categoryMapCache[site.key]?.get(category)?.isNotEmpty() == true
         }
         val unmappedCandidates = allSites.filter { !categoryMapCache.containsKey(it.key) }
-        val candidates = pickBalancedTopSites(mappedCandidates + unmappedCandidates, maxCount = 5)
+        val candidates = pickBalancedTopSites(mappedCandidates + unmappedCandidates, maxCount = 8)
         val filterMap = LinkedHashMap<String, String>().apply {
             if (area.isNotBlank() && area != "全部") put("area", area)
             if (year.isNotBlank() && year != "全部") put("year", year)
@@ -364,7 +369,7 @@ class UnifiedCatalogService(
         val hitCount = AtomicInteger(0)
         val jobs = candidates.map { site ->
             launch(Dispatchers.IO) {
-                if (hitCount.get() >= 3) return@launch
+                if (hitCount.get() >= 4) return@launch
                 val catMap = ensureSiteCategoryMap(site)
                 val matchingCats = catMap[category].orEmpty()
                 if (matchingCats.isEmpty()) return@launch
@@ -454,7 +459,7 @@ class UnifiedCatalogService(
             repoManager.getAllUsableSites().filter { it.searchable }
         ).filter { healthEngine.getRecord(it.key).tier != SpeedTier.BROKEN }
 
-        val targetSites = pickBalancedTopSites(sites, maxCount = 18)
+        val targetSites = pickBalancedTopSites(sites, maxCount = 42)
         if (targetSites.isEmpty()) {
             send(emptyList())
             return@channelFlow
@@ -462,12 +467,12 @@ class UnifiedCatalogService(
 
         val accumulated = ArrayList<VodItem>()
         val lock = Any()
-        val semaphore = Semaphore(6)
+        val semaphore = Semaphore(10)
 
         val jobs = targetSites.map { site ->
             launch(Dispatchers.IO) {
                 semaphore.withPermit {
-                    val hits = spiderEngine.search(site, query, timeoutMs = 6500L)
+                    val hits = spiderEngine.search(site, query, timeoutMs = 6000L)
                     if (hits.isNotEmpty()) {
                         val snapshot = synchronized(lock) {
                             accumulated.addAll(hits)

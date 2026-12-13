@@ -81,25 +81,29 @@ public final class CatVodHost {
     public static String getLocalIpAddress() {
         try {
             Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
-            String fallback = null;
+            String bestIp = null;
+            int bestScore = -1;
             while (interfaces != null && interfaces.hasMoreElements()) {
                 NetworkInterface nif = interfaces.nextElement();
                 if (!nif.isUp() || nif.isLoopback()) continue;
+                String name = nif.getName() != null ? nif.getName().toLowerCase() : "";
+                int ifaceScore = scoreNetworkInterface(name);
                 Enumeration<InetAddress> addrs = nif.getInetAddresses();
                 while (addrs.hasMoreElements()) {
                     InetAddress addr = addrs.nextElement();
                     if (addr instanceof Inet4Address && !addr.isLoopbackAddress()) {
                         String ip = addr.getHostAddress();
                         if (!TextUtils.isEmpty(ip)) {
-                            if (ip.startsWith("192.168.") || ip.startsWith("10.") || ip.startsWith("172.")) {
-                                return ip;
+                            int score = ifaceScore + (isPrivateLanIp(ip) ? 20 : 0);
+                            if (score > bestScore) {
+                                bestScore = score;
+                                bestIp = ip;
                             }
-                            if (fallback == null) fallback = ip;
                         }
                     }
                 }
             }
-            if (!TextUtils.isEmpty(fallback)) return fallback;
+            if (!TextUtils.isEmpty(bestIp)) return bestIp;
         } catch (Throwable ignored) {
         }
         try {
@@ -115,5 +119,22 @@ public final class CatVodHost {
         } catch (Throwable ignored) {
         }
         return "127.0.0.1";
+    }
+
+    private static int scoreNetworkInterface(String name) {
+        if (name.startsWith("eth") || name.startsWith("en")) return 100;
+        if (name.startsWith("wlan") || name.startsWith("wifi")) return 90;
+        if (name.startsWith("p2p") || name.startsWith("ap") || name.startsWith("softap")
+                || name.startsWith("tun") || name.startsWith("tap") || name.startsWith("ppp")
+                || name.startsWith("dummy") || name.startsWith("rmnet") || name.startsWith("ccmni")
+                || name.startsWith("sit") || name.startsWith("ip_vti") || name.startsWith("ip6tnl")
+                || name.startsWith("docker") || name.startsWith("veth")) {
+            return 5;
+        }
+        return 50;
+    }
+
+    private static boolean isPrivateLanIp(String ip) {
+        return ip.startsWith("192.168.") || ip.startsWith("10.") || ip.startsWith("172.");
     }
 }

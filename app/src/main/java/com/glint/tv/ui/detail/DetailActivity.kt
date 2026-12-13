@@ -55,13 +55,15 @@ class DetailActivity : AppCompatActivity() {
     companion object {
         private const val TAG = "DetailActivity"
         private const val EXTRA_WORK = "extra_work"
+        private const val EXTRA_WORK_TOKEN = "extra_work_token"
         private const val EXTRA_AUTO_PLAY = "extra_auto_play"
         private const val EXTRA_STACK_DEPTH = "extra_stack_depth"
         private const val EPISODE_CHUNK_SIZE = 20
 
         fun createIntent(context: Context, work: CanonicalWork, autoPlay: Boolean = false, stackDepth: Int = 0): Intent {
+            val token = com.glint.tv.core.NavigationPayloadStore.putWork(work)
             return Intent(context, DetailActivity::class.java).apply {
-                putExtra(EXTRA_WORK, work)
+                putExtra(EXTRA_WORK_TOKEN, token)
                 putExtra(EXTRA_AUTO_PLAY, autoPlay)
                 putExtra(EXTRA_STACK_DEPTH, stackDepth)
             }
@@ -93,6 +95,7 @@ class DetailActivity : AppCompatActivity() {
     private var preResolvedSubtitle = ""
 
     private var isFavoriteWork = false
+    private var resumeHistoryJob: Job? = null
     private var currentDetail: VodDetail? = null
     private var watchHistory: WatchHistoryEntity? = null
     private var detailJob: Job? = null
@@ -104,6 +107,7 @@ class DetailActivity : AppCompatActivity() {
     private var previewLoadStartMs = 0L
     private var previewFailoverCount = 0
     private var previewReady = false
+    private var previewSeekApplied = false
     private val previewHandler = Handler(Looper.getMainLooper())
     private val previewProgressTicker = object : Runnable {
         override fun run() {
@@ -130,14 +134,23 @@ class DetailActivity : AppCompatActivity() {
         launchFullscreenPlayer(ep.index, resumeMs = resumeMs)
     }
 
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(UiUtils.wrapFontScaleContext(newBase))
+    }
+
     @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivityDetailBinding.inflate(layoutInflater)
         setContentView(binding.root)
         UiUtils.enableImmersive(this)
+        com.glint.tv.ui.common.AmbientColorExtractor.animateRadialCinemaOrb(
+            binding.detailAmbientAura,
+            com.glint.tv.ui.common.AmbientColorExtractor.DEFAULT_CINEMA_TINT
+        )
 
-        val incoming = intent.getSerializableExtra(EXTRA_WORK) as? CanonicalWork
+        val incoming = com.glint.tv.core.NavigationPayloadStore.getWork(intent.getStringExtra(EXTRA_WORK_TOKEN))
+            ?: (intent.getSerializableExtra(EXTRA_WORK) as? CanonicalWork)
         if (incoming == null) {
             finish()
             return
@@ -146,10 +159,14 @@ class DetailActivity : AppCompatActivity() {
         autoPlayPending = intent.getBooleanExtra(EXTRA_AUTO_PLAY, false)
         stackDepth = intent.getIntExtra(EXTRA_STACK_DEPTH, 0)
         previewSniffer = WebSnifferHelper(this)
-        binding.previewContainer.cornerRadiusDp = 16f
-        binding.previewContainer.focusScale = 1.025f
 
         binding.btnBack.setOnClickListener { finish() }
+        // Default remote focus to Primary Play button instead of top-left Back button
+        binding.btnPlayPrimary.post {
+            if (!isFinishing && !isDestroyed && (currentFocus == null || currentFocus === binding.btnBack)) {
+                UiUtils.requestTvFocus(binding.btnPlayPrimary)
+            }
+        }
         if (stackDepth >= 1) {
             binding.btnGoHome.visibility = View.VISIBLE
             binding.btnGoHome.setOnClickListener {
@@ -162,16 +179,30 @@ class DetailActivity : AppCompatActivity() {
         binding.btnDiscoverMoreSources.setOnClickListener { discoverAllCrossRepoSources() }
 
         val expandToFullscreen = View.OnClickListener {
-            val detail = currentDetail ?: return@OnClickListener
+            val detail = currentDetail
+            if (detail == null) {
+                // Early DPAD_CENTER while detail/sources are still loading: queue immediate fullscreen launch!
+                autoPlayPending = true
+                binding.btnPlayPrimary.text = "⏳ 正在准备片源..."
+                if (discoverJob?.isActive != true && work.totalSources == 0) {
+                    discoverAllCrossRepoSources()
+                }
+                return@OnClickListener
+            }
             val eps = detail.flagGroups.getOrNull(activeFlagIndex)?.episodes.orEmpty()
             val epIdx = previewEpisodeIndex.coerceIn(0, (eps.lastIndex).coerceAtLeast(0))
-            val livePos = (previewPlayer?.currentPosition ?: 0L).takeIf { it > 1000L }
-                ?: (watchHistory?.positionMs ?: 0L)
+            // Only prefer previewPlayer position once preview has actually rendered AND applied any saved history seek
+            val livePos = if (previewReady && previewSeekApplied) {
+                (previewPlayer?.currentPosition ?: 0L).takeIf { it > 1000L } ?: (watchHistory?.positionMs ?: 0L)
+            } else {
+                watchHistory?.positionMs ?: 0L
+            }
             launchFullscreenPlayer(epIdx, resumeMs = livePos)
         }
         UiUtils.attachGlassFocusScale(binding.btnPlayPrimary)
         UiUtils.attachGlassFocusScale(binding.btnTryNextSource)
         UiUtils.attachGlassFocusScale(binding.btnFavorite)
+        UiUtils.attachGlassFocusScale(binding.btnPreviewMute)
         binding.btnPlayPrimary.setOnClickListener(expandToFullscreen)
         binding.btnPreviewFullscreen.setOnClickListener(expandToFullscreen)
         binding.previewContainer.setOnClickListener(expandToFullscreen)
@@ -179,11 +210,17 @@ class DetailActivity : AppCompatActivity() {
         binding.btnPreviewMute.setOnClickListener {
             previewMuted = !previewMuted
             previewPlayer?.volume = if (previewMuted) 0f else 1f
-            binding.btnPreviewMute.text = if (previewMuted) "🔇 已静音" else "🔊 有声"
+            binding.btnPreviewMute.text = if (previewMuted) "已静音" else "有声"
+            binding.btnPreviewMute.setCompoundDrawablesRelativeWithIntrinsicBounds(
+                if (previewMuted) R.drawable.ic_volume_off else R.drawable.ic_volume_on,
+                0,
+                0,
+                0
+            )
         }
 
         binding.btnTryNextSource.setOnClickListener {
-            advanceToNextSourceOrLine("手动切换至下一源试播...")
+            advanceToNextSourceOrLine("手动切换至下一源试播...", manual = true)
         }
 
         binding.btnFavorite.setOnClickListener {
@@ -199,7 +236,9 @@ class DetailActivity : AppCompatActivity() {
             renderEpisodesSection()
         }
 
-        binding.rvEpisodes.layoutManager = GridLayoutManager(this, 6)
+        binding.rvEpisodes.layoutManager = GridLayoutManager(this, 7)
+        binding.rvEpisodes.itemAnimator = null
+        binding.rvEpisodes.isNestedScrollingEnabled = false
         binding.rvEpisodes.adapter = episodeAdapter
 
         similarAdapter = PosterAdapter(
@@ -209,7 +248,10 @@ class DetailActivity : AppCompatActivity() {
                 if (stackDepth >= 2) finish()
             }
         )
-        binding.rvSimilarWorks.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
+        binding.rvSimilarWorks.layoutManager = com.glint.tv.ui.widget.TvHorizontalLayoutManager(this)
+        binding.rvSimilarWorks.setHasFixedSize(true)
+        binding.rvSimilarWorks.isNestedScrollingEnabled = false
+        binding.rvSimilarWorks.itemAnimator = null
         binding.rvSimilarWorks.adapter = similarAdapter
         binding.btnSimilarPrev.setOnClickListener {
             binding.rvSimilarWorks.smoothScrollBy(-UiUtils.dp(this, 600), 0)
@@ -222,22 +264,36 @@ class DetailActivity : AppCompatActivity() {
         enrichDoubanRatingAndSimilar()
         loadHistoryAndInit()
 
-        if (work.totalSources <= 1) {
+        if (work.totalSources < 5) {
             discoverAllCrossRepoSources()
         }
     }
 
     override fun onResume() {
         super.onResume()
-        lifecycleScope.launch {
+        resumeHistoryJob?.cancel()
+        resumeHistoryJob = lifecycleScope.launch {
             watchHistory = GlintApp.instance.database.getByCanonicalKey(work.canonicalKey)
             isFavoriteWork = GlintApp.instance.database.isFavorite(work.canonicalKey)
             updateFavoriteButton()
             updatePlayButtonLabel()
-            episodeAdapter.highlightedIndex = watchHistory?.episodeIndex ?: -1
-            episodeAdapter.notifyDataSetChanged()
-            // Resume live 16:9 preview when returning from full-screen player
-            if (currentDetail != null && previewPlayer == null && !autoPlayPending) {
+            val prevHighlight = episodeAdapter.highlightedIndex
+            val newHighlight = watchHistory?.episodeIndex ?: -1
+            episodeAdapter.highlightedIndex = newHighlight
+            if (newHighlight >= 0 && currentDetail != null) {
+                val maxIdx = (currentDetail?.flagGroups?.getOrNull(activeFlagIndex)?.episodes?.lastIndex ?: 0).coerceAtLeast(0)
+                previewEpisodeIndex = newHighlight.coerceIn(0, maxIdx)
+            }
+            if (prevHighlight != newHighlight) {
+                episodeAdapter.notifyDataSetChanged()
+            }
+            // Resume live 16:9 preview when returning from full-screen player (only if not already resolving)
+            if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+                && currentDetail != null
+                && previewPlayer == null
+                && previewResolveJob?.isActive != true
+                && !autoPlayPending
+            ) {
                 startEmbeddedPreview(currentDetail!!)
             }
         }
@@ -245,6 +301,7 @@ class DetailActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
+        resumeHistoryJob?.cancel()
         releasePreviewPlayer()
     }
 
@@ -257,7 +314,13 @@ class DetailActivity : AppCompatActivity() {
 
     private fun updateFavoriteButton() {
         binding.btnFavorite.isSelected = isFavoriteWork
-        binding.btnFavorite.text = if (isFavoriteWork) "★ 已收藏" else "☆ 追剧收藏"
+        binding.btnFavorite.text = if (isFavoriteWork) "已收藏" else "追剧收藏"
+        binding.btnFavorite.setCompoundDrawablesRelativeWithIntrinsicBounds(
+            if (isFavoriteWork) R.drawable.ic_star_filled else R.drawable.ic_star_outline,
+            0,
+            0,
+            0
+        )
     }
 
     private fun enrichDoubanRatingAndSimilar() {
@@ -311,21 +374,25 @@ class DetailActivity : AppCompatActivity() {
         val activeVariant = work.variants.getOrNull(activeVariantIndex)
         val variantPic = activeVariant?.sources?.firstOrNull { it.pic.startsWith("http", true) }?.pic.orEmpty()
         val variantYear = activeVariant?.sources?.firstOrNull { it.year.isNotBlank() }?.year.orEmpty()
-        val effectivePic = variantPic.ifBlank { work.pic }
+        // Always prefer verified cached Douban work.pic first so preview card & backdrop appear in 0ms
+        val effectivePic = work.pic.ifBlank { variantPic }
         val effectiveYear = variantYear.ifBlank { work.year }
         if (!previewReady) {
             UiUtils.loadPoster(binding.ivPoster, effectivePic, work.displayTitle)
         }
-        UiUtils.loadBackdrop(binding.ivBackdrop, effectivePic)
+        applyDetailAmbientAura(effectivePic)
+        val cleanRemarks = work.remarks.trim().takeIf {
+            it.isNotBlank() && !it.startsWith("评分") && !it.startsWith("豆瓣") &&
+                !it.matches(Regex("^\\d+(\\.\\d+)?分?$"))
+        }.orEmpty()
         val meta = listOfNotNull(
             work.ratingText.takeIf { it.isNotBlank() }?.let { Triple(it, R.drawable.bg_rating_badge, R.color.sy_accent_amber) },
             effectiveYear.takeIf { it.isNotBlank() }?.let { Triple(it, R.drawable.bg_meta_chip_glass, R.color.sy_text_primary) },
             work.area.takeIf { it.isNotBlank() }?.let { Triple(it, R.drawable.bg_meta_chip_glass, R.color.sy_text_primary) },
             work.effectiveLanguage.takeIf { it.isNotBlank() }?.let { Triple(it, R.drawable.bg_meta_chip_glass, R.color.sy_accent_blue) },
-            work.shortDuration.takeIf { it.isNotBlank() }?.let { Triple("⏱ $it", R.drawable.bg_meta_chip_glass, R.color.sy_text_primary) },
+            work.shortDuration.takeIf { it.isNotBlank() }?.let { Triple(it, R.drawable.bg_meta_chip_glass, R.color.sy_text_primary) },
             work.genre.takeIf { it.isNotBlank() }?.let { Triple(it, R.drawable.bg_meta_chip_glass, R.color.sy_text_secondary) },
-            work.remarks.takeIf { it.isNotBlank() }?.let { Triple(it, R.drawable.bg_meta_chip_glass, R.color.sy_text_secondary) },
-            work.sourceBadgeText.takeIf { it.isNotBlank() }?.let { Triple(it, R.drawable.bg_meta_chip_green, R.color.sy_accent_green) }
+            cleanRemarks.takeIf { it.isNotBlank() }?.let { Triple(it, R.drawable.bg_meta_chip_glass, R.color.sy_text_secondary) }
         )
         renderMetaChips(meta)
         renderCastPills(work.director, work.cast)
@@ -342,12 +409,13 @@ class DetailActivity : AppCompatActivity() {
             return
         }
         binding.svCastPills.visibility = View.VISIBLE
-        binding.llCastPills.removeAllViews()
-        for (d in directors) {
-            binding.llCastPills.addView(createPersonChip("导演 · $d", d))
-        }
-        for (a in actors) {
-            binding.llCastPills.addView(createPersonChip(a, a))
+        UiUtils.rebuildPillsPreservingFocus(binding.llCastPills) {
+            for (d in directors) {
+                binding.llCastPills.addView(createPersonChip("导演 · $d", d))
+            }
+            for (a in actors) {
+                binding.llCastPills.addView(createPersonChip(a, a))
+            }
         }
     }
 
@@ -362,8 +430,8 @@ class DetailActivity : AppCompatActivity() {
     private fun createPersonChip(label: String, queryName: String): TextView {
         return TextView(this, null, 0, R.style.Glint_PillButton).apply {
             text = label
-            textSize = 11.5f
-            setPadding(UiUtils.dp(context, 10), UiUtils.dp(context, 3), UiUtils.dp(context, 10), UiUtils.dp(context, 3))
+            textSize = 11f
+            setPadding(UiUtils.dp(context, 9), UiUtils.dp(context, 3), UiUtils.dp(context, 9), UiUtils.dp(context, 3))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -371,9 +439,10 @@ class DetailActivity : AppCompatActivity() {
                 marginEnd = UiUtils.dp(context, 6)
             }
             setOnClickListener {
-                startActivity(Intent(this@DetailActivity, SearchActivity::class.java).apply {
-                    putExtra(SearchActivity.EXTRA_QUERY, queryName)
-                    putExtra(SearchActivity.EXTRA_IS_PERSON, true)
+                val roleHint = if (label.startsWith("导演")) "导演" else "主演"
+                startActivity(Intent(this@DetailActivity, com.glint.tv.ui.person.PersonActivity::class.java).apply {
+                    putExtra(com.glint.tv.ui.person.PersonActivity.EXTRA_PERSON_NAME, queryName)
+                    putExtra(com.glint.tv.ui.person.PersonActivity.EXTRA_ROLE_HINT, roleHint)
                 })
             }
         }
@@ -383,51 +452,65 @@ class DetailActivity : AppCompatActivity() {
         val h = watchHistory
         binding.btnPlayPrimary.text = if (h != null && h.positionMs > 5_000L) {
             val ep = UiUtils.formatEpisodeLabel(h.episodeName, h.episodeIndex)
-            "⛶ 全屏续播 · $ep (${UiUtils.formatDuration(h.positionMs)})"
+            "▶ 续播 $ep ${UiUtils.formatDuration(h.positionMs)}"
         } else {
-            "⛶ 全屏播放"
+            "▶  全屏播放"
         }
     }
 
-    private fun renderVariantsAndSources() {
+    private fun renderVariantsAndSources(fromBackground: Boolean = false) {
         val variants = work.variants
         if (variants.size > 1) {
             binding.sectionVariants.visibility = View.VISIBLE
-            binding.llVariants.removeAllViews()
-            variants.forEachIndexed { idx, v ->
-                val pill = createPill("${v.versionLabel} (${v.sources.size}源)", idx == activeVariantIndex) {
-                    activeVariantIndex = idx
-                    activeSourceIndex = 0
-                    activeFlagIndex = 0
-                    previewFailoverCount = 0
-                    previewReady = false
-                    renderBaseWorkMeta()
-                    renderVariantsAndSources()
-                    loadSelectedSourceDetail()
-                    refreshMetadataForActiveVariant(v)
+            UiUtils.rebuildPillsPreservingFocus(binding.llVariants, preferredIndex = if (fromBackground) null else activeVariantIndex) {
+                variants.forEachIndexed { idx, v ->
+                    val pill = createPill("${v.versionLabel} (${v.sources.size}源)", idx == activeVariantIndex) {
+                        activeVariantIndex = idx
+                        activeSourceIndex = 0
+                        activeFlagIndex = 0
+                        previewFailoverCount = 0
+                        previewReady = false
+                        renderBaseWorkMeta()
+                        renderVariantsAndSources()
+                        loadSelectedSourceDetail()
+                        refreshMetadataForActiveVariant(v)
+                    }
+                    binding.llVariants.addView(pill)
                 }
-                binding.llVariants.addView(pill)
             }
         } else {
             binding.sectionVariants.visibility = View.GONE
         }
 
         val activeVariant = variants.getOrNull(activeVariantIndex) ?: return
-        binding.tvSourcesHeader.text = "跨仓直连源 · 共 ${activeVariant.sources.size} 个（点击即在小窗实测起播）"
-        binding.llSources.removeAllViews()
-        activeVariant.sources.forEachIndexed { idx, src ->
-            val lat = GlintApp.instance.healthEngine.getLatencyMs(src.siteKey).takeIf { it > 0 } ?: src.latencyMs
-            val latLabel = if (lat > 0) " · ${UiUtils.formatLatency(lat)}" else ""
-            val qLabel = src.qualityLabel.takeIf { it.isNotEmpty() }?.let { " · $it" } ?: ""
-            val label = "[${src.repoTag}] ${src.siteName}$qLabel$latLabel"
-            val pill = createPill(label, idx == activeSourceIndex) {
-                activeSourceIndex = idx
-                activeFlagIndex = 0
-                previewFailoverCount = 0
-                renderVariantsAndSources()
-                loadSelectedSourceDetail()
+        binding.tvSourcesHeader.text = "直连片源 · ${activeVariant.sources.size} 源"
+        UiUtils.rebuildPillsPreservingFocus(binding.llSources, preferredIndex = if (fromBackground) null else activeSourceIndex) {
+            activeVariant.sources.forEachIndexed { idx, src ->
+                val healthRec = GlintApp.instance.healthEngine.getRecord(src.siteKey)
+                val lat = healthRec.effectiveLatencyMs.takeIf { it > 0 } ?: src.latencyMs
+                val latLabel = if (lat > 0) " · ${UiUtils.formatLatency(lat)}" else ""
+                val realQ = when {
+                    healthRec.observedHeight >= 2000 -> "实测4K"
+                    healthRec.observedHeight >= 1000 -> "实测1080P"
+                    healthRec.observedHeight >= 700 -> "实测720P"
+                    else -> ""
+                }
+                val qLabel = when {
+                    realQ.isNotEmpty() -> " · $realQ"
+                    src.qualityLabel.isNotEmpty() -> " · ${src.qualityLabel}"
+                    else -> ""
+                }
+                val cleanSite = UiUtils.cleanSiteLabel(src.siteName).ifBlank { src.siteName }
+                val label = "$cleanSite · ${src.repoTag}$qLabel$latLabel"
+                val pill = createPill(label, idx == activeSourceIndex) {
+                    activeSourceIndex = idx
+                    activeFlagIndex = 0
+                    previewFailoverCount = 0
+                    renderVariantsAndSources()
+                    loadSelectedSourceDetail()
+                }
+                binding.llSources.addView(pill)
             }
-            binding.llSources.addView(pill)
         }
     }
 
@@ -436,7 +519,7 @@ class DetailActivity : AppCompatActivity() {
         val src = activeVariant?.sources?.getOrNull(activeSourceIndex)
         if (src == null) {
             binding.detailLoading.visibility = View.VISIBLE
-            setPreviewStatus("● 正在全仓匹配直连源...", R.color.sy_accent_blue)
+            setPreviewStatus("● 正在全仓匹配直连源...", R.color.sy_accent_amber)
             binding.tvSourcesHeader.text = "正在全仓并发匹配直连源..."
             binding.tvEpisodesHeader.text = "正在跨仓搜寻「${work.displayTitle}」的可播剧集..."
             return
@@ -451,8 +534,9 @@ class DetailActivity : AppCompatActivity() {
         releasePreviewPlayer()
         clearPreResolved()
         binding.detailLoading.visibility = View.VISIBLE
-        setPreviewStatus("● 加载 [${src.repoTag}] ${src.siteName}...", R.color.sy_accent_blue)
-        binding.tvEpisodesHeader.text = "正在加载 [${src.repoTag}] ${src.siteName} 剧集列表..."
+        val cleanSiteName = UiUtils.cleanSiteLabel(src.siteName).ifBlank { src.siteName }
+        setPreviewStatus("● 加载 $cleanSiteName · ${src.repoTag}...", R.color.sy_accent_amber)
+        binding.tvEpisodesHeader.text = "正在加载 $cleanSiteName 剧集列表..."
 
         detailJob = lifecycleScope.launch {
             val detail = GlintApp.instance.spiderEngine.fetchDetail(site, src.vodId)
@@ -475,6 +559,10 @@ class DetailActivity : AppCompatActivity() {
 
             currentDetail = detail
             renderDetailInfo(detail, triggerPreview = !autoPlayPending)
+            val cur = currentFocus
+            if (cur == null || cur === binding.btnBack || cur === binding.root) {
+                UiUtils.requestTvFocus(binding.btnPlayPrimary)
+            }
 
             if (autoPlayPending) {
                 autoPlayPending = false
@@ -486,24 +574,29 @@ class DetailActivity : AppCompatActivity() {
     }
 
     private fun renderDetailInfo(detail: VodDetail, triggerPreview: Boolean = true) {
-        if (!previewReady && detail.pic.startsWith("http", true)) {
+        // Never overwrite a valid high-res Douban work.pic with a broken or lower-res spider detail.pic!
+        if (!previewReady && work.pic.isBlank() && detail.pic.startsWith("http", true)) {
             UiUtils.loadPoster(binding.ivPoster, detail.pic, work.displayTitle)
-            UiUtils.loadBackdrop(binding.ivBackdrop, detail.pic)
         }
         val activeSrc = work.variants.getOrNull(activeVariantIndex)?.sources?.getOrNull(activeSourceIndex)
         val srcQuality = activeSrc?.qualityLabel.orEmpty()
+        val cleanRemarks = detail.remarks.trim().takeIf {
+            it.isNotBlank() && !it.startsWith("评分") && !it.startsWith("豆瓣") &&
+                !it.matches(Regex("^\\d+(\\.\\d+)?分?$"))
+        }.orEmpty()
+        val cleanActiveSite = UiUtils.cleanSiteLabel(detail.siteName).ifBlank { detail.siteName }
         val metaParts = listOfNotNull(
             work.ratingText.takeIf { it.isNotBlank() }?.let { Triple(it, R.drawable.bg_rating_badge, R.color.sy_accent_amber) },
             detail.year.ifBlank { work.year }.takeIf { it.isNotBlank() }?.let { Triple(it, R.drawable.bg_meta_chip_glass, R.color.sy_text_primary) },
             detail.area.ifBlank { work.area }.takeIf { it.isNotBlank() }?.let { Triple(it, R.drawable.bg_meta_chip_glass, R.color.sy_text_primary) },
             work.effectiveLanguage.takeIf { it.isNotBlank() }?.let { Triple(it, R.drawable.bg_meta_chip_glass, R.color.sy_accent_blue) },
-            detail.duration.ifBlank { work.shortDuration }.takeIf { it.isNotBlank() }?.let { Triple("⏱ $it", R.drawable.bg_meta_chip_glass, R.color.sy_text_primary) },
+            detail.duration.ifBlank { work.shortDuration }.takeIf { it.isNotBlank() }?.let { Triple(it, R.drawable.bg_meta_chip_glass, R.color.sy_text_primary) },
             srcQuality.takeIf { it.isNotBlank() }?.let {
                 Triple(it, R.drawable.bg_meta_chip_glass, if (it == "枪版") R.color.sy_accent_amber else R.color.sy_accent_blue)
             },
             detail.typeName.ifBlank { work.genre }.takeIf { it.isNotBlank() }?.let { Triple(it, R.drawable.bg_meta_chip_glass, R.color.sy_text_secondary) },
-            detail.remarks.takeIf { it.isNotBlank() }?.let { Triple(it, R.drawable.bg_meta_chip_glass, R.color.sy_text_secondary) },
-            Triple("● [${detail.repoTag}] ${detail.siteName}", R.drawable.bg_meta_chip_green, R.color.sy_accent_green)
+            cleanRemarks.takeIf { it.isNotBlank() }?.let { Triple(it, R.drawable.bg_meta_chip_glass, R.color.sy_text_secondary) },
+            Triple("● $cleanActiveSite", R.drawable.bg_meta_chip_glass, R.color.sy_accent_green)
         )
         renderMetaChips(metaParts)
 
@@ -517,17 +610,18 @@ class DetailActivity : AppCompatActivity() {
 
         if (flags.size > 1) {
             binding.sectionFlags.visibility = View.VISIBLE
-            val filteredNote = if (detail.filteredPanFlagCount > 0) "（已自动隐藏 ${detail.filteredPanFlagCount} 条网盘线路）" else ""
-            binding.tvFlagsHeader.text = "直连线路$filteredNote（点击立即试播）"
-            binding.llFlags.removeAllViews()
-            flags.forEachIndexed { idx, fg ->
-                val pill = createPill("${fg.flagName} (${fg.episodes.size})", idx == activeFlagIndex) {
-                    activeFlagIndex = idx
-                    previewFailoverCount = 0
-                    clearPreResolved()
-                    renderDetailInfo(detail, triggerPreview = true)
+            binding.tvFlagsHeader.text = "直连线路"
+            UiUtils.rebuildPillsPreservingFocus(binding.llFlags, preferredIndex = activeFlagIndex) {
+                flags.forEachIndexed { idx, fg ->
+                    val suffix = if (fg.episodes.size > 1) " (${fg.episodes.size})" else ""
+                    val pill = createPill("${UiUtils.cleanFlagLabel(fg.flagName)}$suffix", idx == activeFlagIndex, compact = true) {
+                        activeFlagIndex = idx
+                        previewFailoverCount = 0
+                        clearPreResolved()
+                        renderDetailInfo(detail, triggerPreview = true)
+                    }
+                    binding.llFlags.addView(pill)
                 }
-                binding.llFlags.addView(pill)
             }
         } else {
             binding.sectionFlags.visibility = View.GONE
@@ -535,6 +629,14 @@ class DetailActivity : AppCompatActivity() {
 
         val activeGroup = flags.getOrNull(activeFlagIndex)
         fullEpisodesList = activeGroup?.episodes.orEmpty()
+        if (fullEpisodesList.isNotEmpty()) {
+            val latestRemarks = detail.remarks.ifBlank {
+                if (fullEpisodesList.size > 1) "更新至第${fullEpisodesList.size}集" else ""
+            }
+            lifecycleScope.launch {
+                GlintApp.instance.database.acknowledgeFavoriteEpisode(work.canonicalKey, latestRemarks)
+            }
+        }
         val highlight = if (watchHistory?.siteKey == detail.siteKey) watchHistory?.episodeIndex ?: -1 else -1
         previewEpisodeIndex = (if (highlight >= 0) highlight else 0).coerceIn(0, (fullEpisodesList.lastIndex).coerceAtLeast(0))
         // Jump chunk to currently watched episode automatically
@@ -550,9 +652,37 @@ class DetailActivity : AppCompatActivity() {
         }
     }
 
+    private fun applyDetailAmbientAura(picUrl: String?) {
+        val cleanUrl = UiUtils.unwrapProxyImageUrl(picUrl.orEmpty())
+        if (cleanUrl.isBlank()) return
+        com.bumptech.glide.Glide.with(this)
+            .asBitmap()
+            .load(cleanUrl)
+            .override(48, 72)
+            .into(object : com.bumptech.glide.request.target.CustomTarget<android.graphics.Bitmap>() {
+                override fun onResourceReady(
+                    resource: android.graphics.Bitmap,
+                    transition: com.bumptech.glide.request.transition.Transition<in android.graphics.Bitmap>?
+                ) {
+                    if (isFinishing || isDestroyed) return
+                    val tint = com.glint.tv.ui.common.AmbientColorExtractor.extractCinemaTint(resource)
+                    com.glint.tv.ui.common.AmbientColorExtractor.animateRadialCinemaOrb(binding.detailAmbientAura, tint)
+                }
+
+                override fun onLoadCleared(placeholder: android.graphics.drawable.Drawable?) {}
+            })
+    }
+
     private fun renderEpisodesSection() {
         val total = fullEpisodesList.size
-        binding.tvEpisodesHeader.text = "选集 · 共 $total 集（点击直接全屏播放）"
+        // Single-item movies (1 episode like "HD中字"/"正片") don't need a redundant 1-button episode row —
+        // collapsing it keeps "相关推荐" posters and titles 100% cleanly above the fold on 1080p!
+        if (total <= 1) {
+            binding.sectionEpisodes.visibility = View.GONE
+            return
+        }
+        binding.sectionEpisodes.visibility = View.VISIBLE
+        binding.tvEpisodesHeader.text = "选集 · 共 $total 集"
         binding.btnEpisodeOrder.visibility = if (total > 1) View.VISIBLE else View.GONE
         binding.btnEpisodeOrder.text = if (episodesReversed) "倒序 ↓" else "正序 ↑"
 
@@ -563,18 +693,19 @@ class DetailActivity : AppCompatActivity() {
             binding.svEpisodeChunks.visibility = View.VISIBLE
             val chunkCount = (total + EPISODE_CHUNK_SIZE - 1) / EPISODE_CHUNK_SIZE
             activeChunkIndex = activeChunkIndex.coerceIn(0, chunkCount - 1)
-            binding.llEpisodeChunks.removeAllViews()
-            for (c in 0 until chunkCount) {
-                val startIdx = c * EPISODE_CHUNK_SIZE
-                val endIdx = ((c + 1) * EPISODE_CHUNK_SIZE).coerceAtMost(total)
-                val firstEpNum = ordered[startIdx].index + 1
-                val lastEpNum = ordered[endIdx - 1].index + 1
-                val label = "$firstEpNum-$lastEpNum"
-                val pill = createPill(label, c == activeChunkIndex) {
-                    activeChunkIndex = c
-                    renderEpisodesSection()
+            UiUtils.rebuildPillsPreservingFocus(binding.llEpisodeChunks, preferredIndex = activeChunkIndex) {
+                for (c in 0 until chunkCount) {
+                    val startIdx = c * EPISODE_CHUNK_SIZE
+                    val endIdx = ((c + 1) * EPISODE_CHUNK_SIZE).coerceAtMost(total)
+                    val firstEpNum = ordered[startIdx].index + 1
+                    val lastEpNum = ordered[endIdx - 1].index + 1
+                    val label = "$firstEpNum-$lastEpNum"
+                    val pill = createPill(label, c == activeChunkIndex) {
+                        activeChunkIndex = c
+                        renderEpisodesSection()
+                    }
+                    binding.llEpisodeChunks.addView(pill)
                 }
-                binding.llEpisodeChunks.addView(pill)
             }
             val start = activeChunkIndex * EPISODE_CHUNK_SIZE
             val end = (start + EPISODE_CHUNK_SIZE).coerceAtMost(total)
@@ -595,13 +726,15 @@ class DetailActivity : AppCompatActivity() {
         previewReady = false
         binding.ivPoster.visibility = View.VISIBLE
         binding.previewLoading.visibility = View.VISIBLE
-        setPreviewStatus("● 正在试播 [${detail.repoTag}] ${detail.siteName}...", R.color.sy_accent_blue)
+        val cleanPreviewSite = UiUtils.cleanSiteLabel(detail.siteName).ifBlank { detail.siteName }
+        setPreviewStatus("● 正在试播 $cleanPreviewSite · ${detail.repoTag}...", R.color.sy_accent_blue)
         previewLoadStartMs = System.currentTimeMillis()
 
         val resolveKey = "${detail.siteKey}|$activeFlagIndex|$previewEpisodeIndex"
+        if (!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return
         previewResolveJob = lifecycleScope.launch {
             val resolved = GlintApp.instance.spiderEngine.resolvePlayUrl(site, group.flagName, ep.url, timeoutMs = 8500L)
-            if (isFinishing || isDestroyed) return@launch
+            if (isFinishing || isDestroyed || !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return@launch
 
             if (resolved.isPanCookieError) {
                 advanceToNextSourceOrLine("已拉黑隐蔽网盘源，自动切下一源...")
@@ -614,7 +747,7 @@ class DetailActivity : AppCompatActivity() {
             if (resolved.parseNeeded && resolved.jxUrl.isNotBlank()) {
                 setPreviewStatus("● 正在嗅探流地址...", R.color.sy_accent_blue)
                 previewSniffer.sniff(resolved.jxUrl, timeoutMs = 9000L) { sniffedUrl, sniffHeaders ->
-                    if (isFinishing || isDestroyed) return@sniff
+                    if (isFinishing || isDestroyed || !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return@sniff
                     if (!sniffedUrl.isNullOrBlank()) {
                         val mergedHeaders = resolved.headers + sniffHeaders
                         cachePreResolved(resolveKey, sniffedUrl, mergedHeaders, resolved.danmakuUrl, resolved.subtitleUrl)
@@ -656,16 +789,29 @@ class DetailActivity : AppCompatActivity() {
     }
 
     private fun startPreviewExo(detail: VodDetail, streamUrl: String, headers: Map<String, String>) {
-        if (isFinishing || isDestroyed) return
+        if (isFinishing || isDestroyed || !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return
+        // Ensure any previous preview instance is cleanly released before allocating a new hardware decoder
+        if (previewPlayer != null) {
+            binding.previewPlayerView.player = null
+            previewPlayer?.release()
+            previewPlayer = null
+        }
         val renderersFactory = DefaultRenderersFactory(this)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF)
             .setEnableDecoderFallback(true)
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(8_000, 25_000, 1_000, 2_000)
+            .setBufferDurationsMs(8_000, 20_000, 1_000, 2_000)
+            .setTargetBufferBytes(16 * 1024 * 1024)
             .build()
 
+        val media3AudioAttrs = androidx.media3.common.AudioAttributes.Builder()
+            .setUsage(androidx.media3.common.C.USAGE_MEDIA)
+            .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
         val exo = ExoPlayer.Builder(this, renderersFactory)
             .setLoadControl(loadControl)
+            .setAudioAttributes(media3AudioAttrs, /* handleAudioFocus = */ !previewMuted)
+            .setHandleAudioBecomingNoisy(true)
             .build()
         exo.volume = if (previewMuted) 0f else 1f
 
@@ -674,16 +820,19 @@ class DetailActivity : AppCompatActivity() {
         } else {
             streamUrl
         }
-        val okFactory = OkHttpDataSource.Factory(OkHttp.client())
-        if (headers.isNotEmpty() && finalPlayUrl == streamUrl) {
-            okFactory.setDefaultRequestProperties(headers)
+        val okFactory = OkHttpDataSource.Factory(OkHttp.player())
+        val safeHeaders = headers.filterKeys { !it.equals("Host", ignoreCase = true) }
+        if (safeHeaders.isNotEmpty()) {
+            okFactory.setDefaultRequestProperties(safeHeaders)
         }
-        val mediaSourceFactory = DefaultMediaSourceFactory(DefaultDataSource.Factory(this, okFactory))
+        val warmFactory = com.glint.tv.core.player.GlintMediaDataSource.Factory(okFactory)
+        val mediaSourceFactory = DefaultMediaSourceFactory(DefaultDataSource.Factory(this, warmFactory))
+        previewSeekApplied = false
 
         val itemBuilder = MediaItem.Builder().setUri(Uri.parse(finalPlayUrl))
-        if (streamUrl.contains(".m3u8", true) || streamUrl.contains("m3u8", true) || finalPlayUrl.contains("/m3u8?")) {
+        if (finalPlayUrl.contains("/m3u8?") || M3u8AdFilterProxy.isProxyableM3u8(streamUrl)) {
             itemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
-        } else if (streamUrl.contains(".mpd", true)) {
+        } else if (streamUrl.substringBefore('?').endsWith(".mpd", true)) {
             itemBuilder.setMimeType(MimeTypes.APPLICATION_MPD)
         }
 
@@ -694,11 +843,14 @@ class DetailActivity : AppCompatActivity() {
                     // Fake-preview / truncated-sample guard: if full movie (>=40 min) loads a <7 min clip, auto-skip!
                     val expectedMins = Regex("(\\d{1,3})").find(detail.duration.ifBlank { work.shortDuration })?.groupValues?.get(1)?.toIntOrNull() ?: 0
                     val isShortDrama = work.categoryHint == StandardCategory.SHORT_DRAMA || detail.typeName.contains("短剧")
-                    if (!isShortDrama && expectedMins >= 40 && exo.duration in 5_000L..420_000L) {
-                        Log.w(TAG, "Preview detected truncated sample (${exo.duration / 1000}s vs ${expectedMins}m) on ${detail.siteName}")
+                    val isUltraShortTip = !isShortDrama && exo.duration in 1_000L..25_000L
+                    val isTruncatedSample = !isShortDrama && expectedMins >= 40 && exo.duration in 5_000L..420_000L
+                    if (isUltraShortTip || isTruncatedSample) {
+                        Log.w(TAG, "Preview detected invalid clip (${exo.duration / 1000}s vs ${expectedMins}m) on ${detail.siteName}")
                         GlintApp.instance.healthEngine.recordFailure(detail.siteKey)
                         clearPreResolved()
-                        advanceToNextSourceOrLine("检测到试看切片，自动切下一源...")
+                        val msg = if (isUltraShortTip) "检测到网盘登录/异常短片，自动切下一源..." else "检测到试看切片，自动切下一源..."
+                        advanceToNextSourceOrLine(msg)
                         return
                     }
                     binding.previewLoading.visibility = View.GONE
@@ -709,12 +861,20 @@ class DetailActivity : AppCompatActivity() {
                         GlintApp.instance.healthEngine.recordPlayTtfb(detail.siteKey, ttfb)
                     }
                     val resume = watchHistory?.takeIf { it.siteKey == detail.siteKey && it.episodeIndex == previewEpisodeIndex }?.positionMs ?: 0L
-                    if (resume > 5000L && exo.currentPosition < 2000L) {
+                    if (!previewSeekApplied && resume > 5000L && exo.currentPosition < 2000L) {
                         exo.seekTo(resume)
                     }
+                    previewSeekApplied = true
                     val vs = exo.videoSize
-                    val resText = if (vs.width > 0 && vs.height > 0) "${vs.width}×${vs.height} · " else ""
-                    setPreviewStatus("● 实测可播 · ${resText}${ttfb}ms", R.color.sy_accent_green)
+                    val qBadge = when {
+                        vs.width >= 3000 || vs.height >= 1800 -> "4K"
+                        vs.width >= 1600 || vs.height >= 900 -> "1080P"
+                        vs.width >= 1000 || vs.height >= 600 -> "720P"
+                        vs.width > 0 && vs.height > 0 -> "${vs.height}P"
+                        else -> ""
+                    }
+                    val resPart = if (qBadge.isNotEmpty()) "$qBadge · " else ""
+                    setPreviewStatus("● 实时试播 · ${resPart}${UiUtils.formatLatency(ttfb)}", R.color.sy_accent_green)
                 }
             }
 
@@ -726,9 +886,15 @@ class DetailActivity : AppCompatActivity() {
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 if (videoSize.width > 0 && videoSize.height > 0 && previewReady) {
+                    val qBadge = when {
+                        videoSize.width >= 3000 || videoSize.height >= 1800 -> "4K"
+                        videoSize.width >= 1600 || videoSize.height >= 900 -> "1080P"
+                        videoSize.width >= 1000 || videoSize.height >= 600 -> "720P"
+                        else -> "${videoSize.height}P"
+                    }
                     val lat = GlintApp.instance.healthEngine.getLatencyMs(detail.siteKey)
                     val latStr = if (lat > 0) " · ${UiUtils.formatLatency(lat)}" else ""
-                    setPreviewStatus("● 实测可播 · ${videoSize.width}×${videoSize.height}$latStr", R.color.sy_accent_green)
+                    setPreviewStatus("● 实时试播 · $qBadge$latStr", R.color.sy_accent_green)
                 }
             }
 
@@ -742,34 +908,55 @@ class DetailActivity : AppCompatActivity() {
 
         previewPlayer = exo
         binding.previewPlayerView.player = exo
-        exo.setMediaSource(mediaSourceFactory.createMediaSource(itemBuilder.build()))
+        val initialResume = watchHistory?.takeIf { it.siteKey == detail.siteKey && it.episodeIndex == previewEpisodeIndex }?.positionMs ?: 0L
+        val mediaSource = mediaSourceFactory.createMediaSource(itemBuilder.build())
+        if (initialResume > 5000L) {
+            previewSeekApplied = true
+            exo.setMediaSource(mediaSource, initialResume)
+        } else {
+            exo.setMediaSource(mediaSource)
+        }
         exo.prepare()
         exo.playWhenReady = true
         previewHandler.removeCallbacks(previewProgressTicker)
         previewHandler.post(previewProgressTicker)
     }
 
-    private fun advanceToNextSourceOrLine(reason: String) {
-        if (previewFailoverCount >= 4) {
+    private fun advanceToNextSourceOrLine(reason: String, manual: Boolean = false) {
+        if (manual) {
+            previewFailoverCount = 0
+        } else if (previewFailoverCount >= 4) {
             binding.previewLoading.visibility = View.GONE
             setPreviewStatus("● 试播未就绪（可手动切换其他源）", R.color.sy_accent_amber)
             return
+        } else {
+            previewFailoverCount++
         }
-        previewFailoverCount++
         setPreviewStatus("● $reason", R.color.sy_accent_amber)
 
         val detail = currentDetail
-        if (detail != null && activeFlagIndex + 1 < detail.flagGroups.size) {
+        if (!manual && detail != null && activeFlagIndex + 1 < detail.flagGroups.size) {
             activeFlagIndex++
             renderDetailInfo(detail, triggerPreview = true)
             return
         }
         val activeVariant = work.variants.getOrNull(activeVariantIndex)
-        if (activeVariant != null && activeSourceIndex + 1 < activeVariant.sources.size) {
-            activeSourceIndex++
+        if (activeVariant != null && activeVariant.sources.size > 1) {
+            if (activeSourceIndex + 1 < activeVariant.sources.size) {
+                activeSourceIndex++
+            } else if (manual) {
+                activeSourceIndex = 0
+            } else {
+                binding.previewLoading.visibility = View.GONE
+                setPreviewStatus("● 已试完全部源，可点右上角「跨仓搜全源」", R.color.sy_accent_amber)
+                return
+            }
             activeFlagIndex = 0
             renderVariantsAndSources()
             loadSelectedSourceDetail()
+        } else if (detail != null && detail.flagGroups.size > 1) {
+            activeFlagIndex = (activeFlagIndex + 1) % detail.flagGroups.size
+            renderDetailInfo(detail, triggerPreview = true)
         } else {
             binding.previewLoading.visibility = View.GONE
             setPreviewStatus("● 已试完全部源，可点右上角「跨仓搜全源」", R.color.sy_accent_amber)
@@ -784,19 +971,26 @@ class DetailActivity : AppCompatActivity() {
     private fun releasePreviewPlayer() {
         previewHandler.removeCallbacks(previewProgressTicker)
         previewResolveJob?.cancel()
-        previewSniffer.cancel()
-        binding.previewPlayerView.player = null
+        if (::previewSniffer.isInitialized) previewSniffer.cancel()
+        if (::binding.isInitialized) {
+            binding.previewPlayerView.player = null
+        }
         previewPlayer?.release()
         previewPlayer = null
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val lp = binding.viewPreviewProgress.layoutParams
-        lp.width = 0
-        binding.viewPreviewProgress.layoutParams = lp
+        if (::binding.isInitialized) {
+            val lp = binding.viewPreviewProgress.layoutParams
+            lp.width = 0
+            binding.viewPreviewProgress.layoutParams = lp
+        }
     }
 
     private fun renderMetaChips(chips: List<Triple<String, Int, Int>>) {
         binding.llMetaChips.removeAllViews()
-        for ((text, bgRes, colorRes) in chips) {
+        val pillItems = chips.filter { it.second != R.drawable.bg_meta_chip_glass }
+        val plainTexts = chips.filter { it.second == R.drawable.bg_meta_chip_glass }.map { it.first }
+
+        for ((text, bgRes, colorRes) in pillItems) {
             val tv = TextView(this).apply {
                 this.text = text
                 textSize = 11.5f
@@ -808,10 +1002,20 @@ class DetailActivity : AppCompatActivity() {
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 ).apply {
-                    marginEnd = UiUtils.dp(context, 7)
+                    marginEnd = UiUtils.dp(context, 10)
                 }
             }
             binding.llMetaChips.addView(tv)
+        }
+        if (plainTexts.isNotEmpty()) {
+            val metaLine = TextView(this).apply {
+                text = plainTexts.joinToString("  ·  ")
+                textSize = 12.5f
+                setTextColor(getColor(R.color.sy_text_secondary))
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            }
+            binding.llMetaChips.addView(metaLine)
         }
     }
 
@@ -838,7 +1042,8 @@ class DetailActivity : AppCompatActivity() {
         discoverJob?.cancel()
         val neededInitialLoad = (work.totalSources == 0)
         var initialDetailTriggered = !neededInitialLoad
-        binding.tvProbeStatus.text = "正在跨仓搜寻直连源与多季版本..."
+        binding.tvProbeStatus.visibility = View.VISIBLE
+        binding.tvProbeStatus.text = "正在跨仓匹配直连源..."
         discoverJob = lifecycleScope.launch {
             fun matchFromResults(results: List<CanonicalWork>, queryTerm: String): CanonicalWork? {
                 val qKey = com.glint.tv.core.merge.WorkNormalizer.buildCanonicalKey(queryTerm)
@@ -852,9 +1057,26 @@ class DetailActivity : AppCompatActivity() {
             }
 
             fun integrateMatch(matched: CanonicalWork) {
-                if (matched.totalSources <= work.totalSources) return
+                // Union sources across Stage 1 (primary title) and Stage 2 (aliases) instead of dropping smaller sets
+                val existingSiteKeys = work.variants.flatMap { it.sources }.map { it.siteKey }.toSet()
+                val newSources = matched.variants.flatMap { it.sources }.filter { it.siteKey !in existingSiteKeys }
+                if (newSources.isEmpty() && matched.totalSources <= work.totalSources) return
+                val mergedVariants = if (work.variants.isEmpty() || matched.totalSources > work.totalSources) {
+                    val mKeys = matched.variants.flatMap { it.sources }.map { it.siteKey }.toSet()
+                    val carryOver = work.variants.flatMap { it.sources }.filter { it.siteKey !in mKeys }
+                    if (carryOver.isEmpty()) matched.variants else {
+                        matched.variants.mapIndexed { idx, v ->
+                            if (idx == 0) v.copy(sources = v.sources + carryOver) else v
+                        }
+                    }
+                } else {
+                    work.variants.mapIndexed { idx, v ->
+                        if (idx == 0) v.copy(sources = v.sources + newSources) else v
+                    }
+                }
                 val prevSiteKey = work.variants.getOrNull(activeVariantIndex)?.sources?.getOrNull(activeSourceIndex)?.siteKey
                 work = matched.copy(
+                    variants = mergedVariants,
                     pic = work.pic.ifBlank { matched.pic },
                     rating = if (work.rating > 0f) work.rating else matched.rating,
                     year = work.year.ifBlank { matched.year },
@@ -879,8 +1101,13 @@ class DetailActivity : AppCompatActivity() {
                     activeSourceIndex = 0
                 }
                 renderBaseWorkMeta()
-                renderVariantsAndSources()
-                binding.tvProbeStatus.text = "已汇聚 ${work.variants.size} 版本 · ${work.totalSources} 直连源"
+                renderVariantsAndSources(fromBackground = true)
+                binding.tvProbeStatus.visibility = View.VISIBLE
+                binding.tvProbeStatus.text = if (work.variants.size > 1) {
+                    "${work.variants.size} 版本 · ${work.totalSources} 直连源"
+                } else {
+                    "${work.totalSources} 条直连源"
+                }
                 if (!initialDetailTriggered && work.totalSources > 0) {
                     initialDetailTriggered = true
                     loadSelectedSourceDetail()
@@ -893,19 +1120,21 @@ class DetailActivity : AppCompatActivity() {
             }
 
             // Stage 2: Automatic fallback search via main title (strip colon subtitle) & Douban aliases (aka)
-            if (work.totalSources == 0) {
+            if (work.totalSources < 3) {
                 val fallbacks = LinkedHashSet<String>()
                 val stripped = work.displayTitle
                     .split(Regex("[:：·(（\\-—]"))
                     .firstOrNull()?.trim().orEmpty()
                 if (stripped.length >= 2 && stripped != work.displayTitle) fallbacks.add(stripped)
-                DoubanHotService.getCachedMeta(work.displayTitle)?.aka?.forEach { alias ->
+                val meta = DoubanHotService.getCachedMeta(work.displayTitle)
+                    ?: DoubanHotService.lookupMetadata(work.displayTitle)
+                meta?.aka?.forEach { alias ->
                     val cleanAlias = alias.trim()
                     if (cleanAlias.length >= 2 && cleanAlias != work.displayTitle) fallbacks.add(cleanAlias)
                 }
                 for (altQuery in fallbacks.take(2)) {
-                    if (work.totalSources > 0) break
-                    binding.tvProbeStatus.text = "主名未命中，正以别名「$altQuery」二次跨仓寻源..."
+                    if (work.totalSources >= 6) break
+                    binding.tvProbeStatus.text = "正以别名「$altQuery」扩展跨仓直连源..."
                     GlintApp.instance.catalogService.searchStream(altQuery).collectLatest { results ->
                         matchFromResults(results, altQuery)?.let { integrateMatch(it) }
                     }
@@ -916,11 +1145,13 @@ class DetailActivity : AppCompatActivity() {
                 binding.detailLoading.visibility = View.GONE
                 binding.previewLoading.visibility = View.GONE
                 setPreviewStatus("● 暂未匹配到直连源", R.color.sy_accent_amber)
-                binding.tvProbeStatus.text = "暂未在已启用仓库中匹配到直连源"
-                binding.tvSourcesHeader.text = "跨仓直连源 · 暂无匹配（新片刚上映可能尚未上线直连源）"
+                binding.tvProbeStatus.visibility = View.VISIBLE
+                binding.tvProbeStatus.text = "暂未匹配到直连源"
+                binding.tvSourcesHeader.text = "跨仓直连源 · 暂无匹配"
                 binding.tvEpisodesHeader.text = "可尝试前往设置添加更多仓库或使用搜索页搜片"
             } else if (binding.tvProbeStatus.text.contains("正在") || binding.tvProbeStatus.text.contains("二次")) {
-                binding.tvProbeStatus.text = "共 ${work.totalSources} 直连源"
+                binding.tvProbeStatus.visibility = View.VISIBLE
+                binding.tvProbeStatus.text = "${work.totalSources} 条直连源"
             }
         }
     }
@@ -945,7 +1176,7 @@ class DetailActivity : AppCompatActivity() {
                 context = this,
                 canonicalKey = work.canonicalKey,
                 displayTitle = work.displayTitle,
-                pic = detail.pic.ifBlank { work.pic },
+                pic = work.pic.ifBlank { detail.pic },
                 year = detail.year.ifBlank { work.year },
                 area = detail.area.ifBlank { work.area },
                 detail = detail,
@@ -963,17 +1194,19 @@ class DetailActivity : AppCompatActivity() {
         )
     }
 
-    private fun createPill(label: String, selected: Boolean, onClick: () -> Unit): TextView {
+    private fun createPill(label: String, selected: Boolean, compact: Boolean = false, onClick: () -> Unit): TextView {
         return TextView(this, null, 0, R.style.Glint_PillButton).apply {
             text = label
-            textSize = 13f
+            textSize = if (compact) 11.5f else 12f
             isSelected = selected
-            setPadding(UiUtils.dp(context, 14), UiUtils.dp(context, 7), UiUtils.dp(context, 14), UiUtils.dp(context, 7))
+            val padH = UiUtils.dp(context, if (compact) 12 else 13)
+            val padV = UiUtils.dp(context, if (compact) 4 else 6)
+            setPadding(padH, padV, padH, padV)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                marginEnd = UiUtils.dp(context, 8)
+                marginEnd = UiUtils.dp(context, 7)
             }
             setOnClickListener { onClick() }
         }
@@ -986,6 +1219,12 @@ class DetailActivity : AppCompatActivity() {
         private val episodes = ArrayList<PlayEpisode>()
         var highlightedIndex = -1
 
+        init {
+            setHasStableIds(true)
+        }
+
+        override fun getItemId(position: Int): Long = episodes[position].index.toLong()
+
         fun submit(list: List<PlayEpisode>, highlight: Int) {
             episodes.clear()
             episodes.addAll(list)
@@ -995,9 +1234,16 @@ class DetailActivity : AppCompatActivity() {
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): EpHolder {
             val tv = TextView(parent.context, null, 0, R.style.Glint_PillButton).apply {
+                setBackgroundResource(R.drawable.bg_episode_tile)
                 textSize = 13f
                 maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
+                setPadding(
+                    UiUtils.dp(parent.context, 14),
+                    UiUtils.dp(parent.context, 10),
+                    UiUtils.dp(parent.context, 14),
+                    UiUtils.dp(parent.context, 10)
+                )
                 layoutParams = RecyclerView.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT

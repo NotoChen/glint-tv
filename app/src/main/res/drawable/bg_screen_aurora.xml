@@ -1,31 +1,32 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Deep Apple TV Midnight Aurora Canvas so frosted glass panels visibly refract light on Settings/History/Search -->
+<!-- Modern Ethereal Noir Canvas: Pure OLED #050608 + Soft Moonlight Platinum & Deep Indigo Orbs -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item>
         <shape android:shape="rectangle">
-            <solid android:color="#07090F" />
+            <solid android:color="#050608" />
         </shape>
     </item>
     <item>
         <shape android:shape="rectangle">
             <gradient
-                android:centerX="0.22"
+                android:centerX="0.84"
                 android:centerY="0.12"
                 android:gradientRadius="680dp"
-                android:startColor="#30243C66"
-                android:centerColor="#1816243D"
-                android:endColor="#0007090F"
+                android:startColor="#16CBD8F0"
+                android:centerColor="#07182032"
+                android:endColor="#00050608"
                 android:type="radial" />
         </shape>
     </item>
     <item>
         <shape android:shape="rectangle">
             <gradient
-                android:centerX="0.82"
-                android:centerY="0.85"
+                android:centerX="0.14"
+                android:centerY="0.88"
                 android:gradientRadius="560dp"
-                android:startColor="#26281D45"
-                android:endColor="#0007090F"
+                android:startColor="#1223283B"
+                android:centerColor="#0510131C"
+                android:endColor="#00050608"
                 android:type="radial" />
         </shape>
     </item>

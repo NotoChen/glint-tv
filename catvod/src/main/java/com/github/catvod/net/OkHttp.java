@@ -13,6 +13,8 @@ import javax.net.ssl.TrustManager;
 import javax.net.ssl.X509TrustManager;
 
 import okhttp3.Call;
+import okhttp3.ConnectionPool;
+import okhttp3.Dispatcher;
 import okhttp3.FormBody;
 import okhttp3.Headers;
 import okhttp3.HttpUrl;
@@ -26,6 +28,7 @@ public class OkHttp {
     private static final long TIMEOUT = TimeUnit.SECONDS.toMillis(10);
     private static OkDns dns;
     private static OkHttpClient client;
+    private static OkHttpClient playerClient;
 
     public static synchronized OkDns dns() {
         if (dns == null) dns = new OkDns();
@@ -34,8 +37,13 @@ public class OkHttp {
 
     public static synchronized OkHttpClient client() {
         if (client != null) return client;
+        Dispatcher dispatcher = new Dispatcher();
+        dispatcher.setMaxRequests(64);
+        dispatcher.setMaxRequestsPerHost(12);
         OkHttpClient.Builder builder = new OkHttpClient.Builder()
                 .dns(dns())
+                .dispatcher(dispatcher)
+                .connectionPool(new ConnectionPool(16, 2, TimeUnit.MINUTES))
                 .connectTimeout(TIMEOUT, TimeUnit.MILLISECONDS)
                 .readTimeout(TIMEOUT, TimeUnit.MILLISECONDS)
                 .writeTimeout(TIMEOUT, TimeUnit.MILLISECONDS)
@@ -44,8 +52,21 @@ public class OkHttp {
         return client = builder.build();
     }
 
-    public static OkHttpClient player() {
-        return client();
+    public static synchronized OkHttpClient player() {
+        if (playerClient != null) return playerClient;
+        Dispatcher dispatcher = new Dispatcher();
+        dispatcher.setMaxRequests(32);
+        dispatcher.setMaxRequestsPerHost(10);
+        OkHttpClient.Builder builder = new OkHttpClient.Builder()
+                .dns(dns())
+                .dispatcher(dispatcher)
+                .connectionPool(new ConnectionPool(8, 2, TimeUnit.MINUTES))
+                .connectTimeout(8, TimeUnit.SECONDS)
+                .readTimeout(18, TimeUnit.SECONDS)
+                .writeTimeout(12, TimeUnit.SECONDS)
+                .retryOnConnectionFailure(true);
+        setOkHttpSsl(builder);
+        return playerClient = builder.build();
     }
 
     public static OkHttpClient client(long timeout) {
@@ -72,11 +93,13 @@ public class OkHttp {
 
     public static synchronized void reset() {
         client = null;
+        playerClient = null;
         dns = null;
     }
 
     public static synchronized void resetClient() {
         client = null;
+        playerClient = null;
     }
 
     public static OkHttpClient client(boolean redirect, long timeout) {
@@ -188,8 +211,36 @@ public class OkHttp {
         try {
             SSLContext sslContext = SSLContext.getInstance("TLS");
             sslContext.init(null, new TrustManager[]{TRUST_ALL_CERT}, new SecureRandom());
-            SSLSocketFactory sslSocketFactory = sslContext.getSocketFactory();
-            builder.sslSocketFactory(sslSocketFactory, TRUST_ALL_CERT);
+            SSLSocketFactory rawFactory = sslContext.getSocketFactory();
+            SSLSocketFactory modernFactory = new SSLSocketFactory() {
+                private java.net.Socket enableModernTls(java.net.Socket s) {
+                    if (s instanceof javax.net.ssl.SSLSocket) {
+                        javax.net.ssl.SSLSocket ssl = (javax.net.ssl.SSLSocket) s;
+                        String[] supported = ssl.getSupportedProtocols();
+                        if (supported != null) {
+                            java.util.List<String> preferred = new java.util.ArrayList<>();
+                            for (String p : supported) {
+                                if ("TLSv1.3".equals(p) || "TLSv1.2".equals(p)) preferred.add(p);
+                            }
+                            if (!preferred.isEmpty()) {
+                                try {
+                                    ssl.setEnabledProtocols(preferred.toArray(new String[0]));
+                                } catch (Throwable ignored) {
+                                }
+                            }
+                        }
+                    }
+                    return s;
+                }
+                @Override public String[] getDefaultCipherSuites() { return rawFactory.getDefaultCipherSuites(); }
+                @Override public String[] getSupportedCipherSuites() { return rawFactory.getSupportedCipherSuites(); }
+                @Override public java.net.Socket createSocket(java.net.Socket s, String host, int port, boolean autoClose) throws java.io.IOException { return enableModernTls(rawFactory.createSocket(s, host, port, autoClose)); }
+                @Override public java.net.Socket createSocket(String host, int port) throws java.io.IOException { return enableModernTls(rawFactory.createSocket(host, port)); }
+                @Override public java.net.Socket createSocket(String host, int port, java.net.InetAddress localHost, int localPort) throws java.io.IOException { return enableModernTls(rawFactory.createSocket(host, port, localHost, localPort)); }
+                @Override public java.net.Socket createSocket(java.net.InetAddress host, int port) throws java.io.IOException { return enableModernTls(rawFactory.createSocket(host, port)); }
+                @Override public java.net.Socket createSocket(java.net.InetAddress address, int port, java.net.InetAddress localAddress, int localPort) throws java.io.IOException { return enableModernTls(rawFactory.createSocket(address, port, localAddress, localPort)); }
+            };
+            builder.sslSocketFactory(modernFactory, TRUST_ALL_CERT);
             builder.hostnameVerifier((hostname, session) -> true);
         } catch (Throwable ignored) {
         }

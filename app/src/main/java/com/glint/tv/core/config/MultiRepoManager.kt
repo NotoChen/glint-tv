@@ -12,10 +12,12 @@ import com.glint.tv.core.model.RepoEntry
 import com.glint.tv.core.model.RepoSnapshot
 import com.glint.tv.core.model.SiteConfig
 import com.glint.tv.core.player.M3u8AdFilterProxy
+import com.glint.tv.core.spider.SpiderPluginClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -36,7 +38,10 @@ import java.util.concurrent.ConcurrentHashMap
  * - Built-in PanFilter automatically strips cloud-drive/magnet/live/utility sites at parse time.
  * - Instant disk-cache load on startup + background live refresh via StateFlow.
  */
-class MultiRepoManager(private val context: Context) {
+class MultiRepoManager(
+    private val context: Context,
+    private val pluginClient: SpiderPluginClient? = null
+) {
 
     companion object {
         private const val TAG = "MultiRepoManager"
@@ -60,8 +65,15 @@ class MultiRepoManager(private val context: Context) {
     private val cacheDir: File = File(context.filesDir, "repo_cache").apply { mkdirs() }
     private val refreshMutex = Mutex()
 
+    private val repoStoreLock = Any()
+    private val jarWarmScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + Dispatchers.IO + kotlinx.coroutines.CoroutineExceptionHandler { _, t ->
+            Log.w(TAG, "Background jar warm error: ${t.message}")
+        }
+    )
     private val runtimes = ConcurrentHashMap<String, RepoRuntime>()
-    private val siteMap = ConcurrentHashMap<String, SiteConfig>()
+    @Volatile
+    private var siteLookup: Map<String, SiteConfig> = emptyMap()
 
     private val _snapshot = MutableStateFlow(RepoSnapshot())
     val snapshot: StateFlow<RepoSnapshot> = _snapshot.asStateFlow()
@@ -131,7 +143,7 @@ class MultiRepoManager(private val context: Context) {
         prefs.edit().putString(KEY_REPOS, arr.toString()).apply()
     }
 
-    fun addOrUpdateRepo(name: String, rawUrl: String, enabled: Boolean = true): RepoEntry {
+    fun addOrUpdateRepo(name: String, rawUrl: String, enabled: Boolean = true): RepoEntry = synchronized(repoStoreLock) {
         val cleanUrl = rawUrl.trim()
         val list = getRepos().toMutableList()
         val existingIdx = list.indexOfFirst { it.url.equals(cleanUrl, ignoreCase = true) }
@@ -149,25 +161,24 @@ class MultiRepoManager(private val context: Context) {
         }
         saveRepos(list)
         _snapshot.value = _snapshot.value.copy(repos = list, version = System.currentTimeMillis())
-        return entry
+        entry
     }
 
-    fun toggleRepo(repoId: String, enabled: Boolean) {
+    fun toggleRepo(repoId: String, enabled: Boolean) = synchronized(repoStoreLock) {
         val list = getRepos().map { if (it.id == repoId) it.copy(enabled = enabled) else it }
         saveRepos(list)
         _snapshot.value = _snapshot.value.copy(repos = list, version = System.currentTimeMillis())
     }
 
-    fun deleteRepo(repoId: String) {
+    fun deleteRepo(repoId: String) = synchronized(repoStoreLock) {
         val list = getRepos().filterNot { it.id == repoId }
         saveRepos(list)
         runtimes.remove(repoId)?.let {
             runCatching { it.jarLoader.clear() }
             runCatching { it.jsLoader.clear() }
         }
-        val remainingSites = siteMap.values.filter { it.repoId != repoId }
-        siteMap.clear()
-        remainingSites.forEach { siteMap[it.key] = it }
+        val remainingSites = siteLookup.values.filter { it.repoId != repoId }
+        siteLookup = remainingSites.associateBy { it.key }
         _snapshot.value = _snapshot.value.copy(
             repos = list,
             sites = remainingSites,
@@ -176,7 +187,7 @@ class MultiRepoManager(private val context: Context) {
         )
     }
 
-    fun getSite(siteKey: String): SiteConfig? = siteMap[siteKey]
+    fun getSite(siteKey: String): SiteConfig? = siteLookup[siteKey]
 
     fun getRuntimeForSite(site: SiteConfig): RepoRuntime? = runtimes[site.repoId]
 
@@ -188,8 +199,7 @@ class MultiRepoManager(private val context: Context) {
         val currentSites = _snapshot.value.sites
         val filtered = currentSites.filterNot { PanFilter.isPanSite(it) }
         if (filtered.size != currentSites.size) {
-            siteMap.clear()
-            filtered.forEach { siteMap[it.key] = it }
+            siteLookup = filtered.associateBy { it.key }
             val diff = currentSites.size - filtered.size
             _snapshot.value = _snapshot.value.copy(
                 sites = filtered,
@@ -214,7 +224,7 @@ class MultiRepoManager(private val context: Context) {
     private suspend fun refreshInternal(forceNetwork: Boolean) = refreshMutex.withLock {
         val repos = getRepos()
         if (repos.isEmpty()) {
-            siteMap.clear()
+            siteLookup = emptyMap()
             _snapshot.value = RepoSnapshot(repos = emptyList(), sites = emptyList(), isRefreshing = false, version = System.currentTimeMillis())
             return@withLock
         }
@@ -222,6 +232,7 @@ class MultiRepoManager(private val context: Context) {
         _snapshot.value = _snapshot.value.copy(repos = repos, isRefreshing = true)
 
         val updatedRepos = repos.toMutableList()
+        val previousMainJars = runtimes.mapValues { it.value.mainJar }
         val allSites = ArrayList<SiteConfig>()
 
         coroutineScope {
@@ -253,20 +264,35 @@ class MultiRepoManager(private val context: Context) {
             }
         }
         val enabledIds = mergedRepos.filter { it.enabled }.map { it.id }.toSet()
-
-        // Deduplicate same site key while keeping order and only enabled repos
-        val deduped = LinkedHashMap<String, SiteConfig>()
-        for (s in allSites) {
-            if (s.repoId in enabledIds) deduped.putIfAbsent(s.key, s)
+        // Prune any orphaned runtimes whose repo was deleted or disabled during an in-flight refresh
+        val orphanIds = runtimes.keys.filter { it !in enabledIds }
+        for (orphanId in orphanIds) {
+            runtimes.remove(orphanId)?.let { rt ->
+                runCatching { rt.jarLoader.clear() }
+                runCatching { rt.jsLoader.clear() }
+            }
+            pluginClient?.clearRepo(orphanId)
         }
 
-        siteMap.clear()
-        deduped.values.forEach { siteMap[it.key] = it }
-        saveRepos(mergedRepos)
+        // Cross-repo semantic site deduplication (earlier enabled repo keeps ownership)
+        val enabledSites = allSites.filter { it.repoId in enabledIds }
+        val mainJarByRepo = runtimes.values.associate { it.repoId to it.mainJar }
+        val dedupResult = SiteDeduplicator.deduplicate(enabledSites, mainJarByRepo)
+        val deduped = LinkedHashMap<String, SiteConfig>(dedupResult.sites.size)
+        for (s in dedupResult.sites) {
+            deduped[s.key] = s
+        }
+
+        siteLookup = LinkedHashMap(deduped)
+        synchronized(repoStoreLock) {
+            saveRepos(mergedRepos)
+        }
 
         val totalPan = mergedRepos.filter { it.enabled }.sumOf { it.filteredPanCount }
         val mergedAds = runtimes.values.filter { it.repoId in enabledIds }.flatMapTo(HashSet()) { it.adRules }
         M3u8AdFilterProxy.updateAdRules(mergedAds)
+        // Publish snapshot immediately so UI renders in ~2s without waiting for slow multi-MB JAR downloads,
+        // then pre-warm main spider JARs asynchronously in the isolated :glint_plugins process.
         _snapshot.value = RepoSnapshot(
             repos = mergedRepos,
             sites = deduped.values.toList(),
@@ -274,7 +300,30 @@ class MultiRepoManager(private val context: Context) {
             isRefreshing = false,
             version = System.currentTimeMillis()
         )
-        Log.i(TAG, "Multi-repo snapshot ready: repos=${mergedRepos.size}, usableSites=${deduped.size}, filteredPan=$totalPan")
+        Log.i(TAG, "Multi-repo snapshot ready: repos=${mergedRepos.size}, usableSites=${deduped.size}, dedupRemoved=${dedupResult.removedCount}, filteredPan=$totalPan")
+
+        if (forceNetwork) {
+            // Only invalidate specific repos in :glint_plugins whose mainJar actually changed (never nuke warm JARs mid-flight).
+            for (rt in runtimes.values) {
+                val prevJar = previousMainJars[rt.repoId]
+                if (prevJar != null && prevJar != rt.mainJar) {
+                    pluginClient?.clearRepo(rt.repoId)
+                }
+            }
+        }
+        runtimes.values
+            .filter { it.repoId in enabledIds && it.mainJar.isNotBlank() }
+            .forEach { rt ->
+                jarWarmScope.launch {
+                    runCatching {
+                        if (pluginClient != null) {
+                            pluginClient.warmMainJar(rt.repoId, rt.mainJar)
+                        } else {
+                            rt.jarLoader.parseJar("main", rt.mainJar)
+                        }
+                    }.onFailure { Log.w(TAG, "Async jar warm failed for ${rt.repoTag}: ${it.message}") }
+                }
+            }
     }
 
     private fun loadSingleRepo(repo: RepoEntry, forceNetwork: Boolean): Pair<RepoEntry, List<SiteConfig>> {
@@ -319,8 +368,8 @@ class MultiRepoManager(private val context: Context) {
             // 2. urls (multi-line)
             val urlsArr = root.optJSONArray("urls")
             if (urlsArr != null && urlsArr.length() > 0) {
-                // Limit auto-expansion to top 6 lines to avoid huge slow multi-line bloat
-                val limit = urlsArr.length().coerceAtMost(6)
+                // Expand up to 12 sub-lines for richer direct-play site coverage
+                val limit = urlsArr.length().coerceAtMost(12)
                 for (i in 0 until limit) {
                     val item = urlsArr.optJSONObject(i) ?: continue
                     val subUrl = item.optString("url").trim()
@@ -452,15 +501,8 @@ class MultiRepoManager(private val context: Context) {
         }
         val jsLoader = existingRuntime?.jsLoader ?: JsLoader()
 
-        // Pre-warm main spider jar if available
-        if (mainJar.isNotBlank()) {
-            try {
-                jarLoader.parseJar("main", mainJar)
-            } catch (e: Throwable) {
-                Log.w(TAG, "Main jar warm failed for ${repo.name}: ${e.message}")
-            }
-        }
-
+        // Do NOT block repo snapshot publishing on multi-MB spider JAR downloads;
+        // JARs are pre-warmed asynchronously after snapshot publish and also lazy-loaded on demand in JarLoader.getSpider().
         runtimes[repo.id] = RepoRuntime(
             repoId = repo.id,
             repoTag = repoTag,
@@ -493,13 +535,15 @@ class MultiRepoManager(private val context: Context) {
                 .header("User-Agent", USER_AGENT)
                 .header("Accept", "*/*")
                 .build()
-            OkHttp.client(15_000L).newCall(req).execute().use { res ->
+            OkHttp.client(8_500L).newCall(req).execute().use { res ->
                 if (!res.isSuccessful) return@use null
                 val raw = res.body?.string() ?: return@use null
                 val decoded = ConfigDecoder.decodeConfigPayload(raw, configKey)
                 val resolved = ConfigDecoder.resolveRelativePaths(url, decoded)
                 if (resolved.startsWith("{") || resolved.startsWith("[")) {
-                    runCatching { cacheFile.writeText(resolved, Charsets.UTF_8) }
+                    runCatching {
+                        com.glint.tv.core.storage.AtomicFileStore.writeAtomic(cacheFile, resolved.toByteArray(Charsets.UTF_8))
+                    }
                     resolved
                 } else {
                     null

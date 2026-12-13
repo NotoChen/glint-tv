@@ -36,6 +36,16 @@ object SearchSuggestService {
         return q.length in 2..24 && q.matches(Regex("^[a-zA-Z]+$"))
     }
 
+    fun suggestInstantOffline(rawInput: String, extraTitles: Collection<String> = emptyList()): List<String> {
+        val q = rawInput.trim().lowercase()
+        if (q.isEmpty()) return emptyList()
+        val vocab = ArrayList<String>(128)
+        vocab.addAll(extraTitles)
+        vocab.addAll(DoubanHotService.getAllCachedTitles())
+        vocab.addAll(PinyinSearchHelper.BUILTIN_POPULAR_TITLES)
+        return PinyinSearchHelper.suggestFromVocabulary(q, vocab, limit = 6)
+    }
+
     suspend fun suggest(rawInput: String): List<String> = withContext(Dispatchers.IO) {
         val q = rawInput.trim().lowercase()
         if (q.isEmpty()) return@withContext emptyList()
@@ -43,6 +53,10 @@ object SearchSuggestService {
 
         val encoded = runCatching { URLEncoder.encode(q, "UTF-8") }.getOrDefault(q)
         val merged = LinkedHashSet<String>()
+
+        // Instant 0ms offline pinyin-initials & cached-catalog suggestions first!
+        val offlineHits = suggestInstantOffline(q)
+        for (hit in offlineHits) merged.add(hit)
 
         coroutineScope {
             val iqiyiTask = async(Dispatchers.IO) { fetchIqiyi(encoded) }
